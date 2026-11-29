@@ -126,9 +126,10 @@ def test_artist_report_stream_preserves_daily_totals(tmp_path, monkeypatch):
     monkeypatch.setattr(stats,'output_folder',tmp_path)
     monkeypatch.setattr(stats,'data',[stats.TrackEntry('A','<song>',30,'01-01-2024','12:00:00'),stats.TrackEntry('A','<song>',60,'01-01-2024','13:00:00')])
     page=stats.generate_top_artists().read_text()
-    payload=page.split('const ALL_ENTRIES = ',1)[1].split(';\n',1)[0]
-    rows=json.loads(payload)
-    assert len(rows)==1 and rows[0]['plays']==2 and rows[0]['seconds']==90 and rows[0]['track']=='<song>'
+    payload=page.split('const ARTIST_HISTORY = ',1)[1].split(';\n',1)[0]
+    data=json.loads(payload)
+    assert data['artists']==['A']
+    assert data['rows']==[[738886,0,0,90,2]]
     assert '<song>' not in payload
 
 
@@ -140,3 +141,18 @@ def test_tracking_switch_does_not_invalidate_report(tmp_path,monkeypatch):
     assert report_cache.fingerprint()==before
     settings.update(min_listen_seconds=45)
     assert report_cache.fingerprint()!=before
+
+
+def test_artist_history_compacts_track_identity_and_guest_counts(tmp_path,monkeypatch):
+    import get_stats as stats
+    monkeypatch.setattr(stats,'output_folder',tmp_path)
+    first=stats.TrackEntry('A','Song',30,'01-01-2024','12:00:00')
+    first.feats=('Guest',)
+    second=stats.TrackEntry('A','Song',40,'02-01-2024','12:00:00')
+    second.feats=('Guest',)
+    third=stats.TrackEntry('B','Song',50,'02-01-2024','12:00:00')
+    monkeypatch.setattr(stats,'data',[first,second,third])
+    page=stats.generate_top_artists().read_text()
+    payload=json.loads(page.split('const ARTIST_HISTORY = ',1)[1].split(';\n',1)[0])
+    assert payload['artists']==['A','Guest','B']
+    assert payload['rows']==[[738886,0,0,30,1,1],[738887,0,0,40,1,1],[738887,2,1,50,1]]

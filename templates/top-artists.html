@@ -251,7 +251,13 @@
 </div>
 <script>
 // ── Data injected by Python ───────────────────────────────────────────────────
-const ALL_ENTRIES = {{ entries_json }};
+const ARTIST_HISTORY = {{ entries_json }};
+const ARTIST_NAMES = ARTIST_HISTORY.artists;
+const ALL_ENTRIES = ARTIST_HISTORY.rows;
+const DAY_MS = 86400000;
+const UNIX_ORDINAL = 719163;
+function ordinal(d) { return Math.floor(d.getTime()/DAY_MS) + UNIX_ORDINAL; }
+function dayDate(n) { return new Date((n-UNIX_ORDINAL)*DAY_MS); }
 
 // ── Parse dates ───────────────────────────────────────────────────────────────
 function parseDate(str) {
@@ -272,8 +278,10 @@ let sortAsc     = false;
 let activePreset = null;
 
 // ── Compute date bounds from data ─────────────────────────────────────────────
-const globalMinDate = ALL_ENTRIES.reduce((min, e) => { const d = parseDate(e.date); return d < min ? d : min; }, (ALL_ENTRIES.length ? (ALL_ENTRIES.length ? parseDate(ALL_ENTRIES[0].date) : new Date()) : new Date()));
-const globalMaxDate = ALL_ENTRIES.reduce((max, e) => { const d = parseDate(e.date); return d > max ? d : max; }, (ALL_ENTRIES.length ? parseDate(ALL_ENTRIES[0].date) : new Date()));
+const minDay = ALL_ENTRIES.reduce((min, row) => Math.min(min,row[0]), Infinity);
+const maxDay = ALL_ENTRIES.reduce((max, row) => Math.max(max,row[0]), -Infinity);
+const globalMinDate = Number.isFinite(minDay) ? dayDate(minDay) : new Date();
+const globalMaxDate = Number.isFinite(maxDay) ? dayDate(maxDay) : new Date();
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 function init() {
@@ -311,47 +319,36 @@ function fmt(d) {
 
 // ── Aggregate artists within date range ───────────────────────────────────────
 function computeArtists() {
-	const map = {};
-	let totalPlays    = 0;
-	let totalSeconds  = 0;
-	const trackSet    = new Set();
-
-	const startTime = dateStart ? dateStart.getTime() : 0;
-	const endTime   = dateEnd   ? dateEnd.getTime() + 86400000 : Infinity;
-
-	ALL_ENTRIES.forEach(e => {
-		const d = parseDate(e.date).getTime();
-		if (d < startTime || d >= endTime) return;
-
-		if (!map[e.artist]) {
-			map[e.artist] = { artist: e.artist, plays: 0, featPlays: 0, tracks: new Set(), seconds: 0 };
-		}
-		map[e.artist].plays += e.plays || 1;
-		(e.feats || []).forEach(f => {
-			if (!map[f]) map[f] = { artist: f, plays: 0, featPlays: 0, tracks: new Set(), seconds: 0 };
-			map[f].featPlays += e.plays || 1;
-		});
-		map[e.artist].tracks.add(e.track);
-		map[e.artist].seconds += e.seconds;
-		totalPlays += e.plays || 1;
-		totalSeconds += e.seconds;
-		trackSet.add(e.artist + "||" + e.track);
+	const map = new Map();
+	let totalPlays = 0, totalSeconds = 0, uniqueTracks = 0;
+	const startDay = dateStart ? ordinal(dateStart) : -Infinity;
+	const endDay = dateEnd ? ordinal(dateEnd) : Infinity;
+	function artistRow(id) {
+		if (!map.has(id)) map.set(id, { artist: ARTIST_NAMES[id], plays: 0, featPlays: 0, tracks: new Set(), seconds: 0 });
+		return map.get(id);
+	}
+	for (const row of ALL_ENTRIES) {
+		const [day, artist, track, seconds, plays] = row;
+		if (day < startDay || day > endDay) continue;
+		const main = artistRow(artist);
+		main.plays += plays;
+		main.seconds += seconds;
+		main.tracks.add(track);
+		for (let i = 5; i < row.length; i++) artistRow(row[i]).featPlays += plays;
+		totalPlays += plays;
+		totalSeconds += seconds;
+	}
+	artistsData = Array.from(map.values(), a => {
+		uniqueTracks += a.tracks.size;
+		return { artist: a.artist, plays: a.plays, featPlays: a.featPlays, tracks: a.tracks.size, seconds: a.seconds };
 	});
-
-	artistsData = Object.values(map).map(a => ({
-		artist:  a.artist,
-		plays:   a.plays,
-		featPlays: a.featPlays,
-		tracks:  a.tracks.size,
-		seconds: a.seconds
-	}));
 
 	artistsData.sort((a, b) => b.plays - a.plays || b.featPlays - a.featPlays);
 
 	// Artists only seen as guests are listed, but not counted as artists listened to
 	document.getElementById("stat-artists").textContent = artistsData.filter(a => a.plays > 0).length.toLocaleString();
 	document.getElementById("stat-plays").textContent   = totalPlays.toLocaleString();
-	document.getElementById("stat-tracks").textContent  = trackSet.size.toLocaleString();
+	document.getElementById("stat-tracks").textContent  = uniqueTracks.toLocaleString();
 	document.getElementById("stat-hours").textContent   = Math.round(totalSeconds / 3600).toLocaleString();
 
 	applySearch();
@@ -414,12 +411,13 @@ function renderPage() {
 		const tr        = document.createElement("tr");
 		tr.innerHTML =
 			`<td><span class="rank">${globalIdx}</span></td>` +
-			`<td class="cell-strong" translate="no">${a.artist}</td>` +
+			`<td class="cell-strong" translate="no"></td>` +
 			`<td class="num">${a.plays.toLocaleString()}</td>` +
 			`<td class="num muted-cell">${a.featPlays ? a.featPlays.toLocaleString() : "–"}</td>` +
 			`<td class="num">${a.tracks}</td>` +
 			`<td class="num muted-cell">${formatTime(a.seconds)}</td>` +
 			`<td class="bar-cell"><div class="bar-bg" style="width:${barW}%"></div></td>`;
+		tr.cells[1].textContent = a.artist;
 		frag.appendChild(tr);
 	});
 
@@ -473,7 +471,7 @@ function setPreset(days) {
 	} else {
 		dateEnd   = globalMaxDate;
 		dateStart = new Date(globalMaxDate);
-		dateStart.setDate(dateStart.getDate() - days);
+		dateStart.setUTCDate(dateStart.getUTCDate() - days);
 		if (dateStart < globalMinDate) dateStart = globalMinDate;
 	}
 

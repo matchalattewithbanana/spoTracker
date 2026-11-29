@@ -122,3 +122,5 @@ than launching a second browser immediately after Spotify login.
 Use `spotracker now` to inspect playback without opening a browser and `spotracker memory` to inspect systemd's current and peak memory for the tracker and its subprocesses. The largest report now streams daily rows directly to disk instead of constructing a duplicate full report in memory.
 
 Tempo sync now retains queued events when the receiver sends an invalid acknowledgement and reports whether the Android receiver needs updating. The report cache is invalidated only by report settings, history, date or application version, not playback-source switches. Android QR decoding and encrypted response corrections are in the Tempo repository; an updated APK is needed for those fixes.
+
+The Top Artists report uses compact integer identifiers for daily listening totals. Artist names are stored once, dates use day numbers, and unique-track and guest counts remain available for every date range.

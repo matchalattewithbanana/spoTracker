@@ -240,28 +240,34 @@ def generate_top_artists() -> Path:
         )
         raise SystemExit(1)
 
-    # Date filters only need daily totals, not individual plays.
+    # Keep names in dictionaries and stream compact integer rows. Date filtering
+    # requires track identity, not repeated artist/title strings.
+    artists, songs, dates = {}, {}, {}
     daily = {}
     for entry in data:
-        key = (entry.artist, entry.track, entry.date, entry.feats)
+        artist = artists.setdefault(entry.artist, len(artists))
+        track = songs.setdefault((entry.artist, entry.track), len(songs))
+        try:
+            day = dates.setdefault(entry.date, parse_day(entry.date).date().toordinal())
+        except ValueError:
+            continue
+        guests = tuple(artists.setdefault(name, len(artists)) for name in entry.feats)
+        key = (day, artist, track, guests)
         item = daily.setdefault(key, [0, 0])
         item[0] += entry.seconds_listened
         item[1] += 1
-    # Write one daily row at a time rather than allocating a second list,
-    # a multi-megabyte JSON string and a second copy of the HTML.
     prefix, suffix = template.replace("{{ app_name }}", APP_NAME).replace("{{ api_port }}", str(spotify_api.PORT)).split("{{ entries_json }}", 1)
     out = output_folder / "top-artists.html"
     with out.open("w",encoding="utf-8") as stream:
         stream.write(prefix)
-        stream.write("[")
-        for index, ((artist, track, date, guests), (seconds, plays)) in enumerate(daily.items()):
-            item = dict(artist=artist, track=track, date=date, seconds=seconds, plays=plays)
-            if guests:
-                item['feats'] = guests
+        stream.write('{"artists":')
+        stream.write(script_json(list(artists),separators=(",",":")))
+        stream.write(',"rows":[')
+        for index, ((day, artist, track, guests), (seconds, plays)) in enumerate(daily.items()):
             if index:
                 stream.write(",")
-            stream.write(script_json(item,separators=(",",":")))
-        stream.write("]")
+            stream.write(script_json([day,artist,track,seconds,plays,*guests],separators=(",",":")))
+        stream.write("]}")
         stream.write(suffix)
     return out
 
