@@ -272,8 +272,8 @@ let sortAsc     = false;
 let activePreset = null;
 
 // ── Compute date bounds from data ─────────────────────────────────────────────
-const globalMinDate = ALL_ENTRIES.reduce((min, e) => { const d = parseDate(e.date); return d < min ? d : min; }, parseDate(ALL_ENTRIES[0].date));
-const globalMaxDate = ALL_ENTRIES.reduce((max, e) => { const d = parseDate(e.date); return d > max ? d : max; }, parseDate(ALL_ENTRIES[0].date));
+const globalMinDate = ALL_ENTRIES.reduce((min, e) => { const d = parseDate(e.date); return d < min ? d : min; }, (ALL_ENTRIES.length ? (ALL_ENTRIES.length ? parseDate(ALL_ENTRIES[0].date) : new Date()) : new Date()));
+const globalMaxDate = ALL_ENTRIES.reduce((max, e) => { const d = parseDate(e.date); return d > max ? d : max; }, (ALL_ENTRIES.length ? parseDate(ALL_ENTRIES[0].date) : new Date()));
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 function init() {
@@ -326,14 +326,14 @@ function computeArtists() {
 		if (!map[e.artist]) {
 			map[e.artist] = { artist: e.artist, plays: 0, featPlays: 0, tracks: new Set(), seconds: 0 };
 		}
-		map[e.artist].plays++;
+		map[e.artist].plays += e.plays || 1;
 		(e.feats || []).forEach(f => {
 			if (!map[f]) map[f] = { artist: f, plays: 0, featPlays: 0, tracks: new Set(), seconds: 0 };
-			map[f].featPlays++;
+			map[f].featPlays += e.plays || 1;
 		});
 		map[e.artist].tracks.add(e.track);
 		map[e.artist].seconds += e.seconds;
-		totalPlays++;
+		totalPlays += e.plays || 1;
 		totalSeconds += e.seconds;
 		trackSet.add(e.artist + "||" + e.track);
 	});

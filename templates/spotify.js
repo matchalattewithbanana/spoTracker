@@ -378,3 +378,34 @@ const Spotify = (() => {
 
 	return { state, api, esc, formatNumber, formatDuration, onChange, login, requireLogin, setStatus, artistLink, openArtist, myStatsFor: null };
 })();
+
+
+// Local dashboard: only visible tabs ask for a fresh cached report.
+// Keep interactive filters and login dialogs intact on non-overview pages.
+(() => {
+    if (location.protocol !== "http:" || location.hostname !== "127.0.0.1") return;
+    const original = document.querySelector('meta[name="spotracker-revision"]')?.content;
+    if (!original) return;
+    let checking = false;
+    async function check() {
+        if (document.hidden || checking) return;
+        checking = true;
+        try {
+            const response = await fetch('/api/report-revision', {cache:'no-store'});
+            if (!response.ok) return;
+            const state = await response.json();
+            if (!state.building && state.revision && state.revision !== original) {
+                if (document.getElementById('report-refresh')) return;
+                const button = document.createElement('button');
+                button.id = 'report-refresh';
+                button.textContent = 'New listening data · Refresh';
+                button.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:1000;padding:10px 16px;border-radius:8px;background:#222;color:#fff;border:1px solid #888;cursor:pointer';
+                button.onclick = () => location.reload();
+                document.body.appendChild(button);
+            }
+        } catch {} finally { checking = false; }
+    }
+    setInterval(check, 60000);
+    document.addEventListener('visibilitychange', check);
+    check();
+})();

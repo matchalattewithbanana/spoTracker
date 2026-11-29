@@ -31,3 +31,21 @@ def test_headless_starts_report_api(tmp_path):
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+def test_report_cache_build_and_reuse(tmp_path, monkeypatch):
+    import report_cache
+    import get_stats
+    monkeypatch.setenv('SPOTRACKER_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(get_stats, 'csv_file', tmp_path/'music-list.csv')
+    (tmp_path/'music-list.csv').write_text('Artist;Song;30;01-01-2024;12:00:00\\n'.replace('\\n','\n'))
+    assert report_cache.build()
+    first = report_cache.revision()
+    path = report_cache.root()/'overview.html'
+    stamp = path.stat().st_mtime_ns
+    assert first in path.read_text()
+    assert report_cache.build()
+    assert path.stat().st_mtime_ns == stamp
+    (tmp_path/'music-list.csv').write_text('Artist;Song;30;01-01-2024;12:00:00\nArtist;Song;60;01-01-2024;13:00:00\n')
+    assert report_cache.build()
+    assert report_cache.revision() != first

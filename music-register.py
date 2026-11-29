@@ -327,9 +327,12 @@ if __name__ == "__main__":
             instanceLock.release()
     elif "--self-test" in sys.argv:
         sys.exit(self_test())
+    elif "--build-reports" in sys.argv:
+        import report_cache
+        sys.exit(0 if report_cache.build() else 1)
     elif "--report" in sys.argv:
-        import get_stats
-        get_stats.generate_stats(notify=False)
+        import report_cache
+        report_cache.open_dashboard()
     elif "--generate-report" in sys.argv:
         # Called from the tray or a Start Menu shortcut — just generate the report and exit
         import get_stats

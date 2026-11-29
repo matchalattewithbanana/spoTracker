@@ -31,6 +31,7 @@ other origin is refused, so websites can't use the user's token.
 """
 
 import base64
+import os
 import html
 import json
 import re
@@ -293,6 +294,7 @@ class _Browser:
             self.proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait(timeout=5)
 
 
 def _capture_token(headless, timeout, state):
@@ -476,10 +478,12 @@ def start_login():
 
 def _refresh_silently():
     """Get a new token from the saved browser session without showing a window."""
-    if not _login_lock.acquire(blocking=False):
+    if not _login_lock.acquire(timeout=35):
         return None
     try:
         old = load_token() or {}
+        if _is_fresh(old):
+            return old
         data = _capture_token(headless=True, timeout=30, state=LoginState())
         if not data:
             return None
@@ -691,6 +695,8 @@ def fetch_artist(name):
     artist = data.get("artistUnion")
     if not artist or artist.get("__typename") != "Artist":
         raise SpotifyError(404, f"Spotify has no artist page for “{name}”.")
+    if len(_artist_cache) >= 128:
+        _artist_cache.pop(next(iter(_artist_cache)), None)
     _artist_cache[key] = dict(summarize_artist(artist), approximate=approximate)
     return _artist_cache[key]
 
@@ -818,7 +824,7 @@ def fetch_playlists(refresh=False):
                 return uri, None  # the discovered uri isn't Liked Songs after all
             return uri, {"revision": revision(e), "playlist": _playlist_summary(e, meta, tracks, liked_uri, me)}
 
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(load, entries))
 
         fresh = {uri: entry for uri, entry in results if entry}
@@ -834,7 +840,9 @@ def fetch_playlists(refresh=False):
 class Handler(BaseHTTPRequestHandler):
     def _origin_allowed(self):
         origin = self.headers.get("Origin")
-        return origin in (None, "null")  # reports are opened from file://
+        host = self.headers.get('Host', '')
+        allowed_host = f'127.0.0.1:{PORT}'
+        return host == allowed_host and origin in (None, 'null', f'http://{allowed_host}')
 
     def _send(self, status, data):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -867,6 +875,11 @@ class Handler(BaseHTTPRequestHandler):
         route = (verb, url.path.rstrip("/"))
         query = parse_qs(url.query)
         try:
+            if verb == 'GET' and (url.path == '/' or url.path.lstrip('/') in ('overview.html', 'tracks-by-artist.html', 'top-artists.html', 'stats.html', 'share.html', 'playlists.html', 'logo.png', 'spotify.js', 'spotify.css')):
+                return self._serve_report(url.path)
+            if route == ('GET', '/api/report-revision'):
+                import report_cache
+                return self._send(200, report_cache.status())
             if route == ("GET", "/api/status"):
                 token = load_token()
                 return self._send(200, {
@@ -903,6 +916,30 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(e.status, {"error": str(e)})
         except Exception as e:
             return self._send(500, {"error": f"Unexpected error: {e}"})
+
+    def _serve_report(self, path):
+        import report_cache
+        import mimetypes
+        name = path.lstrip('/') or 'overview.html'
+        if name not in report_cache.PAGES + report_cache.ASSETS:
+            return self._send(404, {'error': 'Not found'})
+        if name in report_cache.PAGES:
+            report_cache.refresh()
+        file = report_cache.root()/name
+        if not file.is_file():
+            self.send_response(503)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(b'<!doctype html><meta http-equiv="refresh" content="3"><title>SpoTracker</title><p>Preparing your local report. This page will refresh automatically.</p>')
+            return
+        self.send_response(200)
+        self.send_header('Content-Type', mimetypes.guess_type(name)[0] or 'application/octet-stream')
+        self.send_header('Cache-Control', 'no-store')
+        with file.open('rb') as stream:
+            self.send_header('Content-Length', str(os.fstat(stream.fileno()).st_size))
+            self.end_headers()
+            shutil.copyfileobj(stream, self.wfile, 65536)
 
     def log_message(self, format, *args):
         pass

@@ -6,6 +6,7 @@ from collections import Counter, OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 import os
+from functools import lru_cache
 
 import feats
 import platform_utils as pu
@@ -59,9 +60,18 @@ def is_play(seconds: int) -> bool:
     return seconds > MIN_LISTEN_SECONDS
 
 
+@lru_cache(maxsize=4096)
+def parse_day(value):
+    return datetime.strptime(value, '%d-%m-%Y')
+
+
 def sort_key(text: str) -> str:
     """Case- and accent-insensitive key, so "abba" and "Émilie" sort with their uppercase/plain peers."""
     return unicodedata.normalize("NFD", text).casefold()
+
+
+def script_json(value, **kwargs):
+    return json.dumps(value, ensure_ascii=False, **kwargs).replace('&', '\\u0026').replace('<', '\\u003c').replace('>', '\\u003e')
 
 
 def resource_path(relative: str) -> Path:
@@ -77,11 +87,12 @@ def resource_path(relative: str) -> Path:
 
 # ── Data model ────────────────────────────────────────────────────────────────
 class TrackEntry:
+    __slots__ = ('artist', 'track', 'seconds_listened', 'date', 'time', 'feats')
     def __init__(self, artist, track, seconds_listened, date, time):
-        self.artist           = artist
-        self.track            = track
+        self.artist           = sys.intern(artist)
+        self.track            = sys.intern(track)
         self.seconds_listened = int(seconds_listened)
-        self.date             = date
+        self.date             = sys.intern(date)
         self.time             = time
         self.feats            = ()
 
@@ -93,7 +104,10 @@ def merge_songs(entries):
         e.artist, e.track, e.feats = songs[(e.artist, e.track)]
 
 
-def load_data():
+def load_data(quiet=False):
+    data.clear()
+    if quiet and not csv_file.exists():
+        return True
     if not csv_file.exists():
         msgbox(
             f"{APP_NAME} — Warning",
@@ -110,9 +124,13 @@ def load_data():
                 if len(parts) >= 5:
                     data.append(TrackEntry(*parts[:5]))
     except Exception as e:
+        if quiet:
+            raise
         msgbox(f"{APP_NAME} — Warning", f"Failed to read the data file:\n{e}", "warning")
         return False
 
+    if not data and quiet:
+        return True
     if not data:
         msgbox(
             f"{APP_NAME} — Warning",
@@ -152,7 +170,7 @@ def generate_tracks_report() -> Path:
         artist  = entry.artist
         track   = entry.track
         seconds = entry.seconds_listened
-        date    = datetime.strptime(entry.date, "%d-%m-%Y")
+        date    = parse_day(entry.date)
         key     = (artist, track)
 
         tracks_by_artist.setdefault(artist, {})
@@ -197,7 +215,7 @@ def generate_tracks_report() -> Path:
 
     html = (
         template
-        .replace("{{ tracks_json }}", json.dumps(tracks_list, ensure_ascii=False))
+        .replace("{{ tracks_json }}", script_json(tracks_list))
         .replace("{{ limiar_baixo }}", str(LOW_PERC_THRESHOLD))
         .replace("{{ high_perc }}", str(HIGH_PERC_THRESHOLD))
         .replace("{{ min_listen }}", str(MIN_LISTEN_SECONDS))
@@ -222,19 +240,21 @@ def generate_top_artists() -> Path:
         )
         raise SystemExit(1)
 
-    entries_list = []
+    # Date filters only need daily totals, not individual plays.
+    daily = {}
     for entry in data:
-        item = {
-            "artist":  entry.artist,
-            "track":   entry.track,
-            "seconds": entry.seconds_listened,
-            "date":    entry.date,
-        }
-        if entry.feats:  # omitted when empty to keep the page small
-            item["feats"] = list(entry.feats)
+        key = (entry.artist, entry.track, entry.date, entry.feats)
+        item = daily.setdefault(key, [0, 0])
+        item[0] += entry.seconds_listened
+        item[1] += 1
+    entries_list = []
+    for (artist, track, date, guests), (seconds, plays) in daily.items():
+        item = dict(artist=artist, track=track, date=date, seconds=seconds, plays=plays)
+        if guests:
+            item['feats'] = guests
         entries_list.append(item)
 
-    html = template.replace("{{ entries_json }}", json.dumps(entries_list, ensure_ascii=False))
+    html = template.replace("{{ entries_json }}", script_json(entries_list))
 
     out = output_folder / "top-artists.html"
     out.write_text(html.replace("{{ app_name }}", APP_NAME).replace("{{ api_port }}", str(spotify_api.PORT)), encoding="utf-8")
@@ -284,7 +304,7 @@ def generate_overview() -> Path:
 
         # Weekday activity
         try:
-            d = datetime.strptime(entry.date, "%d-%m-%Y")
+            d = parse_day(entry.date)
             weekday_seconds[d.weekday()] += sec
         except ValueError:
             pass
@@ -332,7 +352,7 @@ def generate_overview() -> Path:
 
     for entry in data:
         try:
-            d = datetime.strptime(entry.date, "%d-%m-%Y")
+            d = parse_day(entry.date)
         except ValueError:
             continue
         if d < today - window:
@@ -394,7 +414,7 @@ def generate_overview() -> Path:
 
     html = (
         template
-        .replace("{{ overview_json }}", json.dumps(overview, ensure_ascii=False))
+        .replace("{{ overview_json }}", script_json(overview))
         .replace("{{ api_port }}", str(spotify_api.PORT))
     )
 
@@ -421,7 +441,7 @@ def generate_stats_page(overview_data: dict) -> Path:
     listening_dates = set()
     for entry in data:
         try:
-            d = datetime.strptime(entry.date, "%d-%m-%Y").date()
+            d = parse_day(entry.date).date()
             if is_play(entry.seconds_listened):
                 listening_dates.add(d)
         except ValueError:
@@ -453,7 +473,7 @@ def generate_stats_page(overview_data: dict) -> Path:
     month_seconds: dict = {}
     for entry in data:
         try:
-            d = datetime.strptime(entry.date, "%d-%m-%Y")
+            d = parse_day(entry.date)
         except ValueError:
             continue
         key = d.strftime("%Y-%m")
@@ -477,7 +497,7 @@ def generate_stats_page(overview_data: dict) -> Path:
 
     html = (
         template
-        .replace("{{ stats_json }}", json.dumps(stats_data, ensure_ascii=False))
+        .replace("{{ stats_json }}", script_json(stats_data))
         .replace("{{ recent_days }}", str(RECENT_DAYS))
     )
 
@@ -516,7 +536,7 @@ def generate_share_page() -> Path:
     for entry in data:
         if entry.date not in dates:
             try:
-                dates[entry.date] = datetime.strptime(entry.date, "%d-%m-%Y").date()
+                dates[entry.date] = parse_day(entry.date).date()
             except ValueError:
                 dates[entry.date] = None
         d = dates[entry.date]
@@ -554,7 +574,7 @@ def generate_share_page() -> Path:
             "topTracks":  [{"artist": k[0], "track": k[1], "plays": v} for k, v in top_tracks],
         })
 
-    html = template.replace("{{ share_json }}", json.dumps(share_data, ensure_ascii=False))
+    html = template.replace("{{ share_json }}", script_json(share_data))
 
     out = output_folder / "share.html"
     out.write_text(html.replace("{{ app_name }}", APP_NAME).replace("{{ api_port }}", str(spotify_api.PORT)), encoding="utf-8")
@@ -577,7 +597,7 @@ def generate_playlists_page() -> Path:
     for entry in data:
         if entry.date not in dates:
             try:
-                dates[entry.date] = datetime.strptime(entry.date, "%d-%m-%Y").date().isoformat()
+                dates[entry.date] = parse_day(entry.date).date().isoformat()
             except ValueError:
                 dates[entry.date] = ""
         day = dates[entry.date]
@@ -597,7 +617,7 @@ def generate_playlists_page() -> Path:
     }
     html = (
         template
-        .replace("{{ history_json }}", json.dumps(history, ensure_ascii=False, separators=(",", ":")))
+        .replace("{{ history_json }}", script_json(history, separators=(",", ":")))
         .replace("{{ forgotten_days }}", str(_settings["forgotten_days"]))
         .replace("{{ forgotten_min_plays }}", str(_settings["forgotten_min_plays"]))
         .replace("{{ api_port }}", str(spotify_api.PORT))
@@ -608,11 +628,11 @@ def generate_playlists_page() -> Path:
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
-def generate_stats(notify=True):
+def generate_stats(notify=True, open_browser=True, quiet=False, revision=None):
     output_folder.mkdir(parents=True, exist_ok=True)
 
-    if not load_data():
-        return
+    if not load_data(quiet=quiet):
+        return False
 
     for name in ("logo.png", "spotify.js", "spotify.css"):
         shutil.copyfile(resource_path(f"templates/{name}"), output_folder / name)
@@ -630,7 +650,17 @@ def generate_stats(notify=True):
             f"Report created successfully!\n\n{overview_path}\n\nOpening in browser…",
             "info",
         )
-    pu.open_in_browser(overview_path)
+    if revision is not None:
+        # Publish a revision in each page for the lightweight live-update check.
+        for path in output_folder.glob('*.html'):
+            html = path.read_text(encoding='utf-8')
+            html = html.replace('</head>', f'<meta name="spotracker-revision" content="{revision}"></head>', 1)
+            tmp = path.with_suffix('.tmp')
+            tmp.write_text(html, encoding='utf-8')
+            os.replace(tmp, path)
+    if open_browser:
+        pu.open_in_browser(overview_path)
+    return True
 
 
 if __name__ == "__main__":

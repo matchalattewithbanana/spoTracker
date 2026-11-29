@@ -78,7 +78,7 @@ No Spotify Web API requests are required for local tracking, import or Tempo syn
 
 ### Everyday commands (Linux)
 
-After installing, run **`spotracker`** to start the service and open a fresh report.
+After installing, run **`spotracker`** to start the service and open the local dashboard at http://127.0.0.1:47815/overview.html. Reports are rebuilt only when history, settings, date or version changes. Visible pages check once per minute and offer a refresh when updated; background tabs do not poll. The dashboard uses the existing saved Spotify session.
 `spotracker settings` opens settings and imports; `spotracker pair` connects Tempo.
 Use `spotracker status`, `spotracker doctor`, `spotracker start`, `spotracker stop`,
 `spotracker logs` or `spotracker autostart` without remembering systemctl syntax.
