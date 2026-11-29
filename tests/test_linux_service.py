@@ -28,6 +28,17 @@ def test_headless_starts_report_api(tmp_path):
                 time.sleep(.1)
         else:
             pytest.fail("Headless tracker did not start its local report API")
+        from urllib.error import HTTPError
+        while time.monotonic()<deadline:
+            try:
+                with urlopen('http://127.0.0.1:47815/overview.html', timeout=2) as response:
+                    assert b'spotracker-revision' in response.read()
+                break
+            except HTTPError as exc:
+                assert exc.code == 503
+                time.sleep(.2)
+        else:
+            pytest.fail('Local dashboard did not become available')
     finally:
         process.terminate()
         process.wait(timeout=10)

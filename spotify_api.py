@@ -170,6 +170,8 @@ class LoginState:
 
 _login_state = LoginState()
 _login_lock = threading.Lock()  # one browser at a time (interactive or refresh)
+_last_refresh_failure = 0.0
+_last_rediscovery = 0.0
 
 
 def _free_port():
@@ -428,9 +430,13 @@ def _liked_songs_uri():
 
 def _rediscover_queries():
     """Refresh the saved queries (one browser at a time). True if any was found."""
+    global _last_rediscovery
     if not _login_lock.acquire(timeout=60):
         return False
     try:
+        if _last_rediscovery and time.monotonic() - _last_rediscovery < 300:
+            return False
+        _last_rediscovery = time.monotonic()
         return bool(_discover_queries())
     except Exception:
         return False
@@ -478,19 +484,25 @@ def start_login():
 
 def _refresh_silently():
     """Get a new token from the saved browser session without showing a window."""
+    global _last_refresh_failure
     if not _login_lock.acquire(timeout=35):
         return None
     try:
         old = load_token() or {}
         if _is_fresh(old):
             return old
+        if _last_refresh_failure and time.monotonic() - _last_refresh_failure < 120:
+            return None
         data = _capture_token(headless=True, timeout=30, state=LoginState())
         if not data:
+            _last_refresh_failure = time.monotonic()
             return None
+        _last_refresh_failure = 0.0
         _store_captured(data)
         update_token(confirmed=old.get("confirmed", False), profile=old.get("profile"))
         return load_token()
     except Exception:
+        _last_refresh_failure = time.monotonic()
         return None
     finally:
         _login_lock.release()
@@ -926,7 +938,7 @@ class Handler(BaseHTTPRequestHandler):
         if name in report_cache.PAGES:
             report_cache.refresh()
         file = report_cache.root()/name
-        if not file.is_file():
+        if not file.is_file() or (name in report_cache.PAGES and not report_cache.revision()):
             self.send_response(503)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.send_header('Cache-Control', 'no-store')

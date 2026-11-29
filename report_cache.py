@@ -46,7 +46,6 @@ def build():
             return True
         import get_stats
         import tempfile
-        import shutil
         root().mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix=".build-", dir=root()) as tmp:
             old = get_stats.output_folder

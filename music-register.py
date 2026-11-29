@@ -335,14 +335,22 @@ if __name__ == "__main__":
         report_cache.open_dashboard()
     elif "--generate-report" in sys.argv:
         # Called from the tray or a Start Menu shortcut — just generate the report and exit
-        import get_stats
-        get_stats.generate_stats()
+        if sys.platform.startswith('linux'):
+            import report_cache
+            report_cache.open_dashboard()
+        else:
+            import get_stats
+            get_stats.generate_stats()
     elif "--settings" in sys.argv:
         import settings_window
 
         def regenerate():
-            import get_stats  # imported here: it reads the settings when imported
-            get_stats.generate_stats()
+            if sys.platform.startswith('linux'):
+                import report_cache
+                report_cache.open_dashboard()
+            else:
+                import get_stats  # imported here: it reads the settings when imported
+                get_stats.generate_stats()
         def import_history(zip_path, progress):
             import spotify_import
             return spotify_import.import_history(zip_path, musicListFile, backupDir, csvLock, progress)

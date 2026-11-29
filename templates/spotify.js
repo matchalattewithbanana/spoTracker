@@ -387,6 +387,10 @@ const Spotify = (() => {
     const original = document.querySelector('meta[name="spotracker-revision"]')?.content;
     if (!original) return;
     let checking = false;
+    let lastInteraction = Date.now();
+    for (const event of ['pointerdown', 'keydown', 'scroll']) {
+        document.addEventListener(event, () => { lastInteraction = Date.now(); }, {passive:true});
+    }
     async function check() {
         if (document.hidden || checking) return;
         checking = true;
@@ -395,6 +399,12 @@ const Spotify = (() => {
             if (!response.ok) return;
             const state = await response.json();
             if (!state.building && state.revision && state.revision !== original) {
+                const overview = ['/', '/overview.html', '/stats.html'].includes(location.pathname);
+                // No refresh during active interaction or a visible account/artist dialog.
+                if (overview && Date.now() - lastInteraction > 20000 && !document.querySelector('#account-menu:not([hidden]), .artist-modal:not([hidden]), dialog[open]')) {
+                    location.reload();
+                    return;
+                }
                 if (document.getElementById('report-refresh')) return;
                 const button = document.createElement('button');
                 button.id = 'report-refresh';
