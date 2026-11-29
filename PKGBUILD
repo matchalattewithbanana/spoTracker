@@ -1,0 +1,25 @@
+# Maintainer: spoTracker contributors
+pkgname=spotracker-git
+pkgver=0.1.r1
+pkgrel=1
+pkgdesc='Local Spotify listening tracker with Tempo history and LAN sync'
+arch=('any')
+url='https://github.com/matchalattewithbanana/spoTracker'
+license=('LicenseRef-Upstream')
+depends=('python' 'playerctl' 'tk' 'python-pillow' 'python-psutil' 'python-websocket-client' 'python-cryptography' 'python-qrcode')
+makedepends=('git')
+source=('spotracker::git+https://github.com/matchalattewithbanana/spoTracker.git#branch=main')
+sha256sums=('SKIP')
+pkgver() {
+  cd "$srcdir/spotracker"
+  printf '0.1.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+package() {
+  cd "$srcdir/spotracker"
+  install -dm755 "$pkgdir/usr/lib/spotracker" "$pkgdir/usr/bin"
+  install -m644 *.py "$pkgdir/usr/lib/spotracker/"
+  cp -r templates assets "$pkgdir/usr/lib/spotracker/"
+  install -Dm755 packaging/spotracker "$pkgdir/usr/bin/spotracker"
+  install -Dm644 packaging/spotracker.service "$pkgdir/usr/lib/systemd/user/spotracker.service"
+  install -Dm644 packaging/spotracker.desktop "$pkgdir/usr/share/applications/spotracker.desktop"
+}

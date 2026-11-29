@@ -33,3 +33,44 @@ Follow these steps to set up SpoTracker so that it runs automatically when your 
 
 ### Additional Notes
 - You can stop SpoTracker by right-clicking on the icon and selecting "Exit".
+
+
+## Arch Linux / CachyOS / other Arch derivatives
+
+Install the source package from this repository (run as your normal user):
+```sh
+sudo pacman -S --needed base-devel git
+git clone https://github.com/matchalattewithbanana/spoTracker.git
+cd spoTracker
+makepkg -si
+systemctl --user enable --now spotracker.service
+```
+The service uses Spotify's MPRIS interface via playerctl and works without a tray on Wayland.
+Use `spotracker --settings` for history import or `spotracker --generate-report` for stats.
+Check tracking with `journalctl --user -u spotracker.service -f`.
+Uninstall with `systemctl --user disable --now spotracker.service` and `sudo pacman -R spotracker-git`.
+Your local data stays in Documents/SpoTracker.
+
+## Lifetime history
+
+Import Spotify extended-history ZIP, individual JSON, or a directory of JSON files.
+Tempo's exported backup ZIP (data.json) and JSON are supported. Existing records are reconciled using the existing title/time matching window; a CSV backup is created before changes.
+```sh
+spotracker --import ~/Downloads/SpotifyHistory.zip
+spotracker --import ~/Downloads/TempoBackup.zip
+spotracker --generate-report
+```
+Reports retain the legacy whole-second CSV format and local timestamps. Imported history is not automatically sent to Tempo.
+
+## Tempo connection (Linux)
+
+Run `spotracker --tempo-pair` in a terminal on the same trusted LAN as your phone.
+Scan the QR using Tempo's Desktop Link screen. This implements its v3 ECDH pairing
+callback and signed, compressed AES-GCM HTTP /api/plays protocol. New native Spotify
+plays are queued locally and uploaded every five minutes while paired. Acknowledged
+batches are removed; errors retain the queue. `spotracker --tempo-status` shows queued
+plays; `spotracker --tempo-sync` requests a batch; `spotracker --tempo-unpair`
+removes the pairing and unsent queue (not local listening history).
+Tempo currently accepts one active desktop pairing, so pairing SpoTracker can replace
+your extension pairing. Phone-to-desktop history is available via backup import, not live reverse sync.
+No Spotify Web API requests are required for local tracking, import or Tempo sync.

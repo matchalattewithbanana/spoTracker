@@ -25,7 +25,21 @@ def get_now_playing():
     """Return a NowPlaying, or None when Spotify is not running."""
     if IS_WINDOWS:
         return _now_playing_windows()
+    if sys.platform.startswith('linux'):
+        return _now_playing_linux()
     return None
+
+
+def _now_playing_linux():
+    """Read Spotify's standard MPRIS metadata, without Spotify API requests."""
+    try:
+        result = subprocess.run(['playerctl', '--player=spotify', 'metadata', '--format', '{{status}}\t{{artist}}\t{{title}}'], capture_output=True, text=True, timeout=2, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = result.stdout.rstrip('\r\n').split('\t', 2)
+    if len(parts) != 3 or parts[0] != 'Playing' or not parts[1] or not parts[2]:
+        return PAUSED
+    return NowPlaying(parts[1], parts[2], True)
 
 
 # Windows: Spotify shows "Artist - Title" as its window title while playing,

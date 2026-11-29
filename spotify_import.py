@@ -186,7 +186,12 @@ def import_history(zip_path, csv_file, backup_dir, lock, progress=_no_progress):
     progress(fraction, text) reports how far along it is (fraction from 0 to 1); it is
     called from the thread running the import.
     """
-    records, ignored, files = read_zip(zip_path, progress)
+    records, ignored, files = read_history(zip_path, progress)
+    return merge_records(records, ignored, files, csv_file, backup_dir, lock, progress)
+
+
+def merge_records(records, ignored, files, csv_file, backup_dir, lock, progress=_no_progress):
+    records.sort(key=lambda r: r.start)
     progress(READ_SHARE, "Checking for plays already recorded…")
     with lock:
         # Read under the lock: the tracker may be appending right now
@@ -207,3 +212,45 @@ def import_history(zip_path, csv_file, backup_dir, lock, progress=_no_progress):
             os.replace(tmp, csv_file)
     progress(1.0, "Done")
     return ImportResult(len(new), duplicates, ignored, files)
+
+def read_history(path, progress=_no_progress):
+    """Read Spotify ZIP/JSON/directory, or Tempo JSON/ZIP (data.json)."""
+    from pathlib import Path
+    from tempo_import import parse_tempo
+    path = Path(path)
+    if path.is_file() and path.suffix.lower() == ".zip":
+        with zipfile.ZipFile(path) as z:
+            entries = [i for i in z.infolist() if not i.is_dir() and i.filename.rsplit("/", 1)[-1] == "data.json"]
+            if entries:
+                if len(entries) != 1 or entries[0].file_size > 512 * 1024**2:
+                    raise NotAnExportError("Invalid or oversized Tempo backup")
+                payload = json.loads(z.read(entries[0]))
+                if isinstance(payload, dict) and "listeningEvents" in payload:
+                    return parse_tempo(payload)
+        return read_zip(path, progress)
+    paths = sorted(path.rglob("*.json")) if path.is_dir() else [path]
+    records, ignored, files = [], 0, 0
+    for index, entry in enumerate(paths):
+        progress(READ_SHARE * index / max(1, len(paths)), f"Reading {entry.name}")
+        if entry.stat().st_size > 512 * 1024**2:
+            raise NotAnExportError("History file exceeds 512 MiB")
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8-sig"))
+        except (ValueError, UnicodeError):
+            continue
+        if isinstance(data, dict) and "listeningEvents" in data:
+            rows, skipped, count = parse_tempo(data)
+            records.extend(rows)
+            ignored += skipped
+            files += count
+        elif isinstance(data, list) and any(isinstance(e, dict) and ("ts" in e or "endTime" in e) for e in data[:20]):
+            files += 1
+            for e in data:
+                row = parse_entry(e)
+                if row:
+                    records.append(row)
+                else:
+                    ignored += 1
+    if not files:
+        raise NotAnExportError("No Spotify or Tempo listening history found")
+    return records, ignored, files

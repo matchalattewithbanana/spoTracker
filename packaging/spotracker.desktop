@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=SpoTracker
+Comment=Listening tracker settings and history import
+Exec=spotracker --settings
+Type=Application
+Terminal=false
+Categories=AudioVideo;Audio;

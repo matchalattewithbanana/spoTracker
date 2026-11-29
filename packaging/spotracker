@@ -1,0 +1,5 @@
+#!/bin/sh
+if [ "$#" -eq 0 ]; then
+  set -- --settings
+fi
+exec /usr/bin/python /usr/lib/spotracker/music-register.py "$@"

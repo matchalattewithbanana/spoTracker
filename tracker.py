@@ -19,7 +19,7 @@ def get_last_record(f):
     return 0, chunk
 
 
-def save_music(csv_file, lock, artist, music, seconds_listened, date, hour):
+def save_music(csv_file, lock, artist, music, seconds_listened, date, hour, merge=True):
     """Append a record, or add to the last one when it is the same song."""
     try:
         music = music.replace(";", ",")
@@ -28,7 +28,7 @@ def save_music(csv_file, lock, artist, music, seconds_listened, date, hour):
             # Same song as the last record (e.g. Spotify closed and reopened mid-song): aggregate instead of adding a new record
             offset, last_line = get_last_record(f)
             parts = last_line.decode("utf-8").strip().split(";")
-            if len(parts) >= 5 and parts[0] == artist and parts[1] == music and parts[2].isdigit():
+            if merge and len(parts) >= 5 and parts[0] == artist and parts[1] == music and parts[2].isdigit():
                 seconds_listened += int(parts[2])
                 date, hour = parts[3], parts[4]
                 f.truncate(offset)

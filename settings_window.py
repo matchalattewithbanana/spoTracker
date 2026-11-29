@@ -68,7 +68,7 @@ def import_summary(result):
     if result.duplicates:
         lines.append(f"{result.duplicates:,} were already recorded and were skipped.")
     if result.ignored:
-        lines.append(f"{result.ignored:,} podcasts, videos or entries with no listening time were ignored.")
+        lines.append(f"{result.ignored:,} non-music or invalid listening entries were ignored.")
     return "\n".join(lines)
 
 
@@ -118,16 +118,16 @@ def _run_dialog(regenerate, import_history=None):
             row += 1
 
     if import_history:
-        ttk.Label(frm, text="Spotify history", font=("TkDefaultFont", 10, "bold")).grid(
+        ttk.Label(frm, text="Listening history", font=("TkDefaultFont", 10, "bold")).grid(
             row=row, column=0, columnspan=3, sticky="w", pady=(14, 6))
         row += 1
         ttk.Label(
             frm, wraplength=420, foreground="gray",
             text="Add your past listening from the \"Extended streaming history\" you can request "
-                 "from Spotify (Account → Privacy settings).",
+                 "from Spotify (Account → Privacy settings), or a Tempo backup (ZIP or JSON).",
         ).grid(row=row, column=0, columnspan=3, sticky="w")
         row += 1
-        import_btn = ttk.Button(frm, text="Import Spotify history (.zip)…")
+        import_btn = ttk.Button(frm, text="Import Spotify / Tempo history…")
         import_btn.grid(row=row, column=0, sticky="w", pady=(8, 0))
         row += 1
         # Progress bar + step text, shown only while importing
@@ -144,8 +144,8 @@ def _run_dialog(regenerate, import_history=None):
 
         def run_import():
             path = filedialog.askopenfilename(
-                parent=root, title="Choose your Spotify data (.zip)",
-                filetypes=[("Spotify data", "*.zip"), ("All files", "*.*")])
+                parent=root, title="Choose Spotify history or Tempo backup",
+                filetypes=[("Listening history", "*.zip *.json"), ("All files", "*.*")])
             if not path:
                 return
             busy["importing"] = True

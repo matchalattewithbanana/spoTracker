@@ -20,7 +20,13 @@ timeSleep = 1
 
 
 def saveMusic(artist, music, secondsListen, date, hour):
-    tracker.save_music(musicListFile, csvLock, artist, music, secondsListen, date, hour)
+    tracker.save_music(musicListFile, csvLock, artist, music, secondsListen, date, hour, merge=False)
+    if sys.platform.startswith('linux'):
+        try:
+            import tempo_sync
+            tempo_sync.enqueue(save_dir, artist, music, secondsListen, date, hour)
+        except Exception as exc:
+            print(f'Tempo queue unavailable: {type(exc).__name__}', flush=True)
 
 
 # ── Actions launched from the tray ───────────────────────────────────────────
@@ -61,7 +67,7 @@ _tracker = tracker.Tracker(saveMusic)
 
 def quit_app(icon):
     """Save the song being played, stop the tray icon and exit."""
-    _tracker.stop(time.time())
+    _tracker.stop(time.monotonic())
     icon.stop()
     os._exit(0)
 
@@ -76,7 +82,7 @@ def check_for_updates():
     from urllib.request import urlopen, Request
     from urllib.error import URLError
 
-    REPO = "andreferreira04/spotify-tracker"
+    REPO = "matchalattewithbanana/spoTracker"
     API_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 
     try:
@@ -186,7 +192,7 @@ def tracking_tick(now):
 
 def tracking_loop():
     while True:
-        tracking_tick(time.time())
+        tracking_tick(time.monotonic())
         time.sleep(timeSleep)
 
 
@@ -266,7 +272,55 @@ def self_test():
 
 # ── Entry point ──────────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    if "--self-test" in sys.argv:
+    if "--tempo-pair" in sys.argv:
+        import tempo_sync
+        tempo_sync.pair(save_dir)
+    elif "--tempo-unpair" in sys.argv:
+        import tempo_sync
+        tempo_sync.unpair(save_dir)
+    elif "--tempo-status" in sys.argv:
+        import tempo_sync
+        print(tempo_sync.status(save_dir))
+    elif "--tempo-sync" in sys.argv:
+        import tempo_sync
+        print(tempo_sync.sync_once(save_dir))
+    elif "--import" in sys.argv:
+        import spotify_import
+        from pathlib import Path
+        index = sys.argv.index("--import")
+        if len(sys.argv) <= index + 1:
+            sys.exit("Usage: spotracker --import PATH")
+        print(spotify_import.import_history(Path(sys.argv[index + 1]), musicListFile, backupDir, csvLock, lambda fraction, msg: print(f"{fraction:.0%} {msg}")))
+    elif "--headless" in sys.argv:
+        import signal
+        import tempo_sync
+        if not instanceLock.acquire(blocking=False):
+            sys.exit(0)
+        _tracking_enabled = initial_tracking_state()
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        def sync_loop():
+            while not stop.is_set():
+                try:
+                    tempo_sync.sync_once(save_dir)
+                except Exception as exc:
+                    print(f"Tempo sync deferred: {type(exc).__name__}", flush=True)
+                stop.wait(300)
+        threading.Thread(target=sync_loop, daemon=True).start()
+        try:
+            last = time.monotonic()
+            while not stop.is_set():
+                now = time.monotonic()
+                if now - last > 5:
+                    _tracker.stop(last)
+                tracking_tick(now)
+                last = now
+                stop.wait(timeSleep)
+        finally:
+            _tracker.stop(time.monotonic())
+            instanceLock.release()
+    elif "--self-test" in sys.argv:
         sys.exit(self_test())
     elif "--generate-report" in sys.argv:
         # Called from the tray or a Start Menu shortcut — just generate the report and exit
