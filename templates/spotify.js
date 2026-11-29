@@ -419,3 +419,32 @@ const Spotify = (() => {
     document.addEventListener('visibilitychange', check);
     check();
 })();
+
+
+// A small live status strip; uses only the local tracker, never Spotify.
+(() => {
+    if (location.protocol !== 'http:' || location.hostname !== '127.0.0.1' || !['/','/overview.html'].includes(location.pathname)) return;
+    const strip = document.createElement('div');
+    strip.setAttribute('role','status');
+    strip.style.cssText = 'position:sticky;top:0;z-index:50;padding:10px 18px;background:#222;color:#eee;font:13px system-ui;line-height:1.5;border-bottom:1px solid #555';
+    document.body.prepend(strip);
+    let busy = false;
+    async function tick() {
+        if (document.hidden || busy) return;
+        busy = true;
+        try {
+            const res = await fetch('/api/tracking',{cache:'no-store'});
+            if (!res.ok) throw Error();
+            const s = await res.json();
+            const label = s.source === 'remote' ? 'KDE Connect · phone' : s.source === 'web' ? 'Spotify Web' : s.source === 'native' ? 'Native Spotify' : s.player;
+            const elapsed = Math.floor(s.listened/60)+':'+String(s.listened%60).padStart(2,'0');
+            strip.textContent = (s.status === 'playing' ? '● Tracking: '+s.artist+' — '+s.title+' · '+label+' · '+elapsed :
+                s.status === 'paused' ? 'Ⅱ Paused: '+s.artist+' — '+s.title : 'Tracker: '+s.status) +
+                (s.last_saved ? '  |  Last saved: '+s.last_saved.title+' ('+s.last_saved.seconds+'s)' : '');
+        } catch { strip.textContent = 'Tracker unavailable — run spotracker doctor'; }
+        finally { busy = false; }
+    }
+    setInterval(tick, 3000);
+    document.addEventListener('visibilitychange',tick);
+    tick();
+})();

@@ -21,7 +21,7 @@ SpoTracker — local listening statistics
   spotracker stop            Stop tracking
   spotracker restart         Restart tracker and report API
   spotracker status          Show background service status
-  spotracker doctor          Check playback, API and Tempo connection
+  spotracker doctor          Check all players, recorded playback, API and Tempo
   spotracker logs            Follow tracker logs
   spotracker autostart       Enable tracking at login
   spotracker pair            Connect to Tempo
@@ -60,8 +60,9 @@ case "${1:-open}" in
     logs) exec journalctl --user -u spotracker.service -f ;;
     doctor)
         service is-active || true
-        printf 'Spotify MPRIS: '
-        playerctl -p spotify status 2>/dev/null || echo 'not available (start native Spotify)'
+        printf 'Detected media players:\n'
+        playerctl -a metadata --format '{{playerInstance}} | {{status}} | {{artist}} | {{title}}' 2>/dev/null || echo 'No MPRIS media available'
+        /usr/bin/python -c 'import urllib.request,json; s=json.load(urllib.request.urlopen("http://127.0.0.1:47815/api/tracking",timeout=2)); print("Tracker:",s["status"],s["player"],s["artist"],s["title"],str(s["listened"])+"s"); print("Last saved:",s["last_saved"])' 2>/dev/null || echo 'Tracker status unavailable'
         /usr/bin/python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:47815/api/status",timeout=2); print("Local report API: OK")' 2>/dev/null || echo 'Local report API: unavailable (spotracker restart)'
         app --tempo-status ;;
     pair) app --tempo-pair ;;

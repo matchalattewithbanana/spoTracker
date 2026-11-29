@@ -15,7 +15,7 @@ IS_WINDOWS = sys.platform == "win32"
 
 
 # ── Now playing ───────────────────────────────────────────────────────────────
-NowPlaying = namedtuple("NowPlaying", "artist title playing")
+NowPlaying = namedtuple("NowPlaying", "artist title playing player source position duration", defaults=("", "native", None, None))
 """What Spotify is doing. `playing` is False while paused or during an ad."""
 
 PAUSED = NowPlaying("", "", False)
@@ -30,16 +30,59 @@ def get_now_playing():
     return None
 
 
-def _now_playing_linux():
-    """Read Spotify's standard MPRIS metadata, without Spotify API requests."""
+# Discover all MPRIS instances with a single bounded subprocess per sample.
+_MPRIS_FORMAT = "\t".join(("{{playerInstance}}", "{{status}}", "{{artist}}", "{{title}}", "{{xesam:url}}", "{{position}}", "{{mpris:length}}"))
+_selected_player = ""
+
+def _seconds(value):
     try:
-        result = subprocess.run(['playerctl', '--player=spotify', 'metadata', '--format', '{{status}}\t{{artist}}\t{{title}}'], capture_output=True, text=True, timeout=2, check=True)
-    except (OSError, subprocess.SubprocessError):
+        n = int(value)
+        return n / 1_000_000 if n >= 0 else None
+    except (ValueError, TypeError):
         return None
-    parts = result.stdout.rstrip('\r\n').split('\t', 2)
-    if len(parts) != 3 or parts[0] != 'Playing' or not parts[1] or not parts[2]:
-        return PAUSED
-    return NowPlaying(parts[1], parts[2], True)
+
+def mpris_players():
+    """Discover media sources without any Spotify requests."""
+    try:
+        result = subprocess.run(['playerctl', '-a', 'metadata', '--format', _MPRIS_FORMAT], capture_output=True, text=True, timeout=2, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for line in result.stdout.splitlines():
+        parts = line.split('\t')
+        if len(parts) != 7:
+            continue
+        player, status, artist, title, url, position, duration = parts
+        name = player.casefold()
+        if name.startswith('kdeconnect'):
+            source = 'remote'
+        elif name == 'spotify' or name.startswith('spotify.'):
+            source = 'native'
+        elif url.casefold().startswith(('https://open.spotify.com/', 'http://open.spotify.com/', 'spotify:')):
+            source = 'web'
+        else:
+            source = 'other'
+        if not artist.strip() or not title.strip():
+            continue
+        rows.append(NowPlaying(artist.strip(), title.strip(), status == 'Playing', player, source, _seconds(position), _seconds(duration)))
+    return rows
+
+def _now_playing_linux():
+    """Choose one playing source; prefer the current instance to avoid double-counting."""
+    import settings
+    global _selected_player
+    options = settings.load()
+    enabled = {'native': True, 'remote': options['track_kde_connect'], 'web': options['track_spotify_web'], 'other': options['track_other_mpris']}
+    players = [p for p in mpris_players() if enabled[p.source]]
+    if not players:
+        _selected_player = ''
+        return None
+    rank = {'native': 0, 'remote': 1, 'web': 2, 'other': 3}
+    playing = [p for p in players if p.playing]
+    candidates = playing or players
+    chosen = min(candidates, key=lambda p: (p.player != _selected_player, rank[p.source], p.player))
+    _selected_player = chosen.player
+    return chosen
 
 
 # Windows: Spotify shows "Artist - Title" as its window title while playing,

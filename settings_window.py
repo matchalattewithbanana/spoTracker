@@ -17,6 +17,11 @@ SECTIONS = [
         ("forgotten_days",      "Forgotten favourites: not played for",      "days"),
         ("forgotten_min_plays", "Forgotten favourites: at least",            "plays"),
     ]),
+    ("Playback sources (Linux)", [
+        ("track_kde_connect", "KDE Connect phone playback", None),
+        ("track_spotify_web", "Spotify web player (when identifiable)", None),
+        ("track_other_mpris", "Other media players (may include videos)", None),
+    ]),
     ("App", [
         ("check_for_updates",       "Check for updates when SpoTracker starts", None),
         ("remember_tracking_state", "Remember if tracking was turned off when SpoTracker closes", None),
@@ -78,8 +83,7 @@ def _run_dialog(regenerate, import_history=None):
     root = tk.Tk()
     root.title(f"{APP_NAME} — Settings")
     pu.set_window_icon(root)
-    root.resizable(False, False)
-    root.attributes("-topmost", True)
+    root.resizable(True, True)
 
     frm = ttk.Frame(root, padding=16)
     frm.grid()

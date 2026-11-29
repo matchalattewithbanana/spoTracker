@@ -7,6 +7,7 @@ import time
 import platform_utils as pu
 import settings
 import tracker
+import live_status
 from version import VERSION, APP_NAME
 
 
@@ -21,7 +22,9 @@ timeSleep = 1
 
 def saveMusic(artist, music, secondsListen, date, hour):
     tracker.save_music(musicListFile, csvLock, artist, music, secondsListen, date, hour, merge=False)
-    if sys.platform.startswith('linux'):
+    live_status.saved(artist, music, secondsListen, _tracker.source)
+    print(f'Saved: {artist} — {music} ({secondsListen}s, {_tracker.source})', flush=True)
+    if sys.platform.startswith('linux') and _tracker.source == 'native':
         try:
             import tempo_sync
             tempo_sync.enqueue(save_dir, artist, music, secondsListen, date, hour)
@@ -171,9 +174,14 @@ def toggle_tracking(icon=None, _=None):
         icon.update_menu()
 
 
+_missing_since = None
+
+
 def tracking_tick(now):
     """One iteration of the tracking loop."""
+    global _missing_since
     if not _tracking_enabled:
+        live_status.publish(None, 0, "disabled")
         # Save what was playing up to the moment tracking was turned off, then stay idle
         _tracker.stop(now)
         set_tray_status(tray_status(False, None))
@@ -183,11 +191,23 @@ def tracking_tick(now):
         state = pu.get_now_playing()
     except Exception:
         state, error = None, True
+    # A transient D-Bus dropout pauses the clock instead of splitting a play.
+    if sys.platform.startswith("linux") and state is None and _tracker.music_start is not None:
+        if _missing_since is None:
+            _missing_since = now
+        if now - _missing_since < 8:
+            _tracker.update(pu.PAUSED, now)
+            live_status.publish(None, _tracker._listened(now), "reconnecting")
+            return
+    else:
+        _missing_since = None
     set_tray_status(tray_status(True, state, error))
     if _tracker.update(state, now):
         print("Artist: " + _tracker.artist)
         print("Music: " + _tracker.music)
+        print(f"Source: {state.player or state.source}", flush=True)
         print("-" * 40)
+    live_status.publish(state, _tracker._listened(now) if _tracker.music_start is not None else 0, "error" if error else "playing" if state and state.playing else "paused" if state else "idle")
 
 
 def tracking_loop():

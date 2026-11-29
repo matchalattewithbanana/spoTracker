@@ -90,3 +90,10 @@ then `systemctl --user daemon-reload && systemctl --user restart spotracker.serv
 The report API listens only on loopback and now starts with the Linux background service.
 If Spotify's login window cannot open, run `spotracker restart` in your graphical
 session and ensure Chromium, Chrome, Brave or Edge is installed.
+
+
+### Phone playback through KDE Connect
+
+KDE Connect sessions are now discovered alongside native Spotify. Only one playing source is selected at a time. Remote plays are recorded locally, never forwarded back into Tempo. Enable or disable KDE Connect, identifiable Spotify web playback, and optional other MPRIS sources in Settings. Some KDE Connect players omit the original app identity; this means other music-like phone sessions may also be recorded when KDE Connect tracking is enabled. Browser playback without a Spotify URL is only picked up when other players are enabled.
+
+The local Overview displays the current source, observed listening duration and last saved record. Use `spotracker doctor` to inspect all detected players and the actual tracker state. Brief missing metadata pauses observation for up to eight seconds rather than immediately splitting a play. New records are saved when the song changes, repeats, disconnects or the service stops. Tempo backup import retains its existing overlap reconciliation.

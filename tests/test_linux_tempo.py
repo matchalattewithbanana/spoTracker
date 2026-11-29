@@ -7,8 +7,9 @@ import spotify_import as si
 import tempo_sync as ts
 
 def test_mpris_playing(monkeypatch):
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "Playing\tArtist\tSong\n", ""))
-    assert pu._now_playing_linux() == pu.NowPlaying("Artist", "Song", True)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess(a, 0, "spotify\tPlaying\tArtist\tSong\t\t1000000\t200000000\n", ""))
+    state=pu._now_playing_linux()
+    assert (state.artist,state.title,state.playing,state.source)==("Artist","Song",True,"native")
 
 def test_tempo_backup(tmp_path):
     p=tmp_path/"backup.zip"
@@ -45,3 +46,31 @@ def test_queue_skips_short_plays(tmp_path):
     ts.enqueue(tmp_path,"Artist","Track",4,"01-01-2024","12:00:00")
     ts.enqueue(tmp_path,"Artist","Track",5,"01-01-2024","12:00:00")
     assert ts.status(tmp_path)=={"paired":True,"queued":1}
+
+
+def test_kde_connect_and_source_preference(monkeypatch):
+    import settings
+    monkeypatch.setattr(settings,"load",lambda:dict(settings.DEFAULTS))
+    monkeypatch.setattr(pu,"_selected_player","")
+    remote="kdeconnect.mpris_phone\tPlaying\tThe Marías\tNo One Noticed\t\t68000000\t236000000\n"
+    native="spotify\tPaused\tOther\tSong\t\t0\t200000000\n"
+    monkeypatch.setattr(subprocess,"run",lambda *a,**kw: subprocess.CompletedProcess(a,0,remote+native,""))
+    state=pu._now_playing_linux()
+    assert state.source=="remote" and state.position==68
+    assert state.title=="No One Noticed"
+    monkeypatch.setattr(settings,"load",lambda:dict(settings.DEFAULTS,track_kde_connect=False))
+    assert pu._now_playing_linux().source=="native"
+
+def test_remote_handoff_and_replay():
+    import tracker
+    records=[]
+    t=tracker.Tracker(lambda *args: records.append((t.source,args)))
+    native=pu.NowPlaying("A","T",True,"spotify","native",10,30)
+    remote=pu.NowPlaying("A","T",True,"kdeconnect.mpris_phone","remote",20,30)
+    assert t.update(native,100)
+    assert not t.update(remote,110)
+    assert t.source=="remote"
+    t.update(remote._replace(position=29),119)
+    assert t.update(remote._replace(position=1),121)
+    assert records[0][0]=="remote"
+    assert records[0][1][2]==21

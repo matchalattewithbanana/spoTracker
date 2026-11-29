@@ -56,12 +56,16 @@ class Tracker:
         self.music_start = None
         self.total_pause = 0.0
         self.pause_start = None     # timestamp when the pause began (None = not paused)
+        self.source = "native"
+        self.player = ""
+        self.position = None
+        self.duration = None
 
     def _listened(self, now):
         pause = self.total_pause
         if self.pause_start is not None:
             pause += now - self.pause_start
-        return int(now - self.music_start - pause)
+        return max(0, int(now - self.music_start - pause))
 
     def _flush(self, now):
         """Save the current song, if any."""
@@ -90,7 +94,15 @@ class Tracker:
             self.pause_start = None
 
         if state.artist == self.artist and state.title == self.music:
-            return False
+            # A near-end to near-start reset indicates a repeat, not a generic seek.
+            replay = (self.player == state.player and self.position is not None and state.position is not None
+                      and self.duration is not None and self.duration > 15
+                      and self.position >= self.duration - 5 and state.position < 5)
+            if not replay:
+                if state.source == "remote":
+                    self.source = "remote"  # never echo a phone session back to Tempo
+                self.player, self.position, self.duration = state.player, state.position, state.duration
+                return False
 
         # Song changed
         self._flush(now)
@@ -100,6 +112,8 @@ class Tracker:
         self.date = today.strftime("%d-%m-%Y")
         self.hour = today.strftime("%H:%M:%S")
         self.music_start = now
+        self.source, self.player = state.source, state.player
+        self.position, self.duration = state.position, state.duration
         self.total_pause = 0.0
         return True
 

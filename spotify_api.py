@@ -892,6 +892,9 @@ class Handler(BaseHTTPRequestHandler):
             if route == ('GET', '/api/report-revision'):
                 import report_cache
                 return self._send(200, report_cache.status())
+            if route == ("GET", "/api/tracking"):
+                import live_status
+                return self._send(200, live_status.snapshot())
             if route == ("GET", "/api/status"):
                 token = load_token()
                 return self._send(200, {

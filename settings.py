@@ -19,6 +19,10 @@ SPEC = {
     "recent_days":         (30, 1, 365),     # "Recent" in Tracks and the listening heatmap
     "forgotten_days":      (60, 1, 3650),    # Playlists: "Forgotten favourites" not played for this long...
     "forgotten_min_plays": (5, 1, 1000),     # ...with at least this many plays
+    # Linux playback sources (native Spotify is always available)
+    "track_kde_connect": (True,),
+    "track_spotify_web": (True,),
+    "track_other_mpris": (False,),
     # App
     "check_for_updates":       (True,),
     "remember_tracking_state": (False,),     # start with tracking off if it was off when the app closed
