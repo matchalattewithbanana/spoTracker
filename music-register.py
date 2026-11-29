@@ -301,9 +301,10 @@ if __name__ == "__main__":
         parser.add_argument("--ip", help="Desktop LAN IPv4 address")
         parser.add_argument("--port", type=int, default=tempo_sync.PAIR_PORT)
         parser.add_argument("--gui", action="store_true", help="Show a graphical QR code")
+        parser.add_argument("--manual", action="store_true", help="Pair using Tempo manual entry instead of a QR")
         args = parser.parse_args()
         try:
-            connection = tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui)
+            connection = tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui, manual=args.manual)
             if args.gui:
                 pu.show_message("SpoTracker — Tempo", f"Pairing saved. Receiver: {connection}", "info" if connection == "Connected" else "warning")
             if connection != "Connected":

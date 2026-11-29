@@ -146,3 +146,13 @@ def test_encrypted_http_sync_acknowledgement_and_retry(tmp_path,monkeypatch):
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_manual_pairing_signed_callback():
+    import pytest
+    token='ab'*32
+    body=json.dumps(dict(phone_ip='192.168.1.5',phone_port=8765,device_name='Phone')).encode()
+    result=ts.callback_pairing(None,ts.signed_headers(token,body),body,'192.168.1.5',manual_token=token)
+    assert result['token']==token and result['port']==8765
+    with pytest.raises(ValueError):
+        ts.callback_pairing(None,ts.signed_headers('cd'*32,body),body,'192.168.1.5',manual_token=token)

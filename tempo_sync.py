@@ -139,10 +139,10 @@ def ping(pairing):
     except (URLError, OSError, ValueError):
         return "Phone unreachable — check Wi-Fi, receiver, firewall or changed IP"
 
-def callback_pairing(private, headers, body, peer):
+def callback_pairing(private, headers, body, peer, manual_token=None):
     """Validate the existing Tempo v3 callback and use the authenticated LAN peer."""
     data = json.loads(body)
-    token = token_for(private, data["phone_pub_key"])
+    token = manual_token if manual_token is not None else token_for(private, data["phone_pub_key"])
     ts, nonce = headers["X-Tempo-Timestamp"], headers["X-Tempo-Nonce"]
     if abs(time.time() - int(ts)) > 120 or not nonce or not hmac.compare_digest(headers.get("Authorization",""), "Bearer "+token) or not hmac.compare_digest(headers.get("X-Tempo-Signature",""), signature(token,body,ts,nonce)):
         raise ValueError("Invalid pairing signature or device clocks differ")
@@ -154,7 +154,7 @@ def callback_pairing(private, headers, body, peer):
         raise ValueError("Invalid phone port")
     return dict(ip=address,port=port,token=token,name=socket.gethostname(),phone_name=str(data.get("device_name","Tempo"))[:120])
 
-def pair(root, ip=None, port=PAIR_PORT, gui=False):
+def pair(root, ip=None, port=PAIR_PORT, gui=False, manual=False):
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from contextlib import closing
@@ -165,8 +165,11 @@ def pair(root, ip=None, port=PAIR_PORT, gui=False):
             raise RuntimeError("No private LAN address found. Connect to Wi-Fi or Ethernet, then run spotracker pair --ip ADDRESS.")
         ip = addresses[0][1]
     ip = private_ip(ip)
-    private = ec.generate_private_key(ec.SECP256R1())
-    public = b64(private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
+    if manual and gui:
+        raise ValueError('Use spotracker pair --manual in a private terminal, or --gui for QR pairing.')
+    private = None if manual else ec.generate_private_key(ec.SECP256R1())
+    manual_token = os.urandom(32).hex() if manual else None
+    public = b64(private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)) if private else None
     result = {}
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_): pass
@@ -179,7 +182,7 @@ def pair(root, ip=None, port=PAIR_PORT, gui=False):
                     raise ValueError("Invalid callback size")
                 self.connection.settimeout(5)
                 body = self.rfile.read(length)
-                result.update(callback_pairing(private,self.headers,body,self.client_address[0]))
+                result.update(callback_pairing(private,self.headers,body,self.client_address[0],manual_token=manual_token))
                 self.send_response(200)
                 self.end_headers()
             except Exception as exc:
@@ -192,11 +195,14 @@ def pair(root, ip=None, port=PAIR_PORT, gui=False):
     except OSError as exc:
         raise RuntimeError(f"Cannot listen on {ip}:{port}: {exc}. Try spotracker pair --ip ADDRESS --port PORT.") from exc
     with server:
-        qr = qrcode.QRCode(box_size=6,border=4)
-        qr.add_data(json.dumps(dict(ip=ip,port=server.server_port,pub_key=public,device_name=socket.gethostname(),v=3),separators=(',',':')))
-        qr.make(fit=True)
+        if not manual:
+            # A conventional black-on-white code with an ample quiet zone.
+            # Limit the optional display name to keep the payload compact.
+            qr = qrcode.QRCode(box_size=9,border=5,error_correction=qrcode.constants.ERROR_CORRECT_M)
+            qr.add_data(json.dumps(dict(v=3,pub_key=public,ip=ip,port=server.server_port,device_name=socket.gethostname()[:32]),ensure_ascii=True,separators=(',',':')),optimize=0)
+            qr.make(fit=True)
         print("Available LAN addresses: "+", ".join(f"{name}: {address}" for name,address in addresses),flush=True)
-        print(f"Pairing on {ip}:{server.server_port} — scan in Tempo > Desktop Link. Same trusted network, phone battery above 20%.",flush=True)
+        print(f"Pairing on {ip}:{server.server_port} — open Tempo > Desktop Link. Same trusted network, phone battery above 20%.",flush=True)
         print(f"If pairing times out, allow inbound TCP {server.server_port} from your phone on the desktop firewall (do not disable it).",flush=True)
         deadline=time.monotonic()+180
         if gui:
@@ -218,7 +224,13 @@ def pair(root, ip=None, port=PAIR_PORT, gui=False):
             window.after(100,poll)
             window.mainloop()
         else:
-            qr.print_ascii(invert=True)
+            if manual:
+                print("Use Manual entry in Tempo Desktop Link and enter these three values.",flush=True)
+                print(f"IP: {ip}\nPort: {server.server_port}\nToken: {manual_token}",flush=True)
+                print("Keep this token private. It is an authentication credential; do not share it or post a screenshot.",flush=True)
+            else:
+                qr.print_ascii(invert=True)
+                print("If scanning fails, cancel and run spotracker pair --manual or spotracker pair --gui.",flush=True)
             server.timeout=1
             while not result and time.monotonic()<deadline:
                 server.handle_request()

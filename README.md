@@ -126,3 +126,5 @@ Tempo sync now retains queued events when the receiver sends an invalid acknowle
 The Top Artists report uses compact integer identifiers for daily listening totals. Artist names are stored once, dates use day numbers, and unique-track and guest counts remain available for every date range.
 
 The Tracks report now accumulates statistics in a single per-song map and streams its output; valid-play percentages, first played dates, replay gaps and playlist filters are retained. Artist and track names are rendered as text rather than HTML.
+
+If the QR scanner rejects the code, use `spotracker pair --manual` in a private terminal and enter the displayed desktop IP, port and token under Tempo → Desktop Link → Manual entry. Keep the terminal open while connecting. This explicit fallback uses Tempo's existing token-based pairing rather than ECDH; the token is confidential. Prefer QR pairing when it works. Subsequent play batches still use authenticated encrypted transport.
