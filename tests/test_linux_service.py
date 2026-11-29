@@ -9,19 +9,33 @@ import time
 from urllib.request import urlopen
 import pytest
 
-@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux service")
-def test_headless_starts_report_api(tmp_path):
+@pytest.fixture
+def isolated_api(tmp_path):
+    # Never connect to or bind the installed user's tracker port.
     with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 47815))
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    env = dict(os.environ, SPOTRACKER_DATA_DIR=str(tmp_path), SPOTRACKER_HEADLESS='1',
+               SPOTRACKER_API_PORT=str(port), NO_PROXY='127.0.0.1,localhost', no_proxy='127.0.0.1,localhost')
+    return f'http://127.0.0.1:{port}', env
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux service")
+def test_headless_starts_report_api(tmp_path, isolated_api):
+    base, env = isolated_api
     script = Path(__file__).resolve().parents[1] / "music-register.py"
-    env = dict(os.environ, SPOTRACKER_DATA_DIR=str(tmp_path), SPOTRACKER_HEADLESS="1")
+    # Do not read the real desktop session in an installation test.
+    fake = tmp_path / "playerctl"
+    fake.write_text("#!/bin/sh\nexit 1\n")
+    fake.chmod(0o755)
+    env["PATH"] = str(tmp_path) + os.pathsep + env["PATH"]
     process = subprocess.Popen([sys.executable, str(script), "--headless"], env=env)
     try:
         deadline = time.monotonic()+10
         while time.monotonic()<deadline:
             assert process.poll() is None
             try:
-                with urlopen("http://127.0.0.1:47815/api/status", timeout=1) as response:
+                with urlopen(base + "/api/status", timeout=1) as response:
                     assert json.load(response)["authenticated"] is False
                 break
             except OSError:
@@ -31,8 +45,10 @@ def test_headless_starts_report_api(tmp_path):
         from urllib.error import HTTPError
         while time.monotonic()<deadline:
             try:
-                with urlopen('http://127.0.0.1:47815/overview.html', timeout=2) as response:
-                    assert b'spotracker-revision' in response.read()
+                with urlopen(base + '/overview.html', timeout=2) as response:
+                    html = response.read()
+                    assert b'spotracker-revision' in html
+                    assert f'window.SPOTRACKER_API_PORT = {base.rsplit(":", 1)[1]}'.encode() in html
                 break
             except HTTPError as exc:
                 assert exc.code == 503
@@ -63,7 +79,8 @@ def test_report_cache_build_and_reuse(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux service")
-def test_remote_play_is_saved_by_service(tmp_path):
+def test_remote_play_is_saved_by_service(tmp_path, isolated_api):
+    base, env = isolated_api
     # Run the real daemon against a deterministic local MPRIS command fixture.
     fake = tmp_path / "playerctl"
     sample = tmp_path / "sample"
@@ -73,15 +90,14 @@ def test_remote_play_is_saved_by_service(tmp_path):
         sample.write_text(f'kdeconnect.mpris_phone\tPlaying\tThe Marias\t{title}\t\t68000000\t236000000\n')
     sample_song('No One Noticed')
     script=Path(__file__).resolve().parents[1]/"music-register.py"
-    env=dict(os.environ, SPOTRACKER_DATA_DIR=str(tmp_path), SPOTRACKER_HEADLESS="1",
-             SPOTRACKER_SAMPLE=str(sample), PATH=str(tmp_path)+os.pathsep+os.environ['PATH'])
+    env.update(SPOTRACKER_SAMPLE=str(sample), PATH=str(tmp_path)+os.pathsep+env["PATH"])
     process=subprocess.Popen([sys.executable,str(script),"--headless"],env=env)
     def wait_for(predicate):
         deadline=time.monotonic()+12
         while time.monotonic()<deadline:
             assert process.poll() is None
             try:
-                with urlopen("http://127.0.0.1:47815/api/tracking",timeout=1) as response:
+                with urlopen(base + "/api/tracking",timeout=1) as response:
                     value=json.load(response)
                     if predicate(value):
                         return value

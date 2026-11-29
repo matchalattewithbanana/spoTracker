@@ -48,7 +48,7 @@ from urllib.request import Request, urlopen
 
 import platform_utils as pu
 
-PORT = 47815
+PORT = int(os.environ.get('SPOTRACKER_API_PORT', '47815'))
 
 TOKEN_URL_MARK = "open.spotify.com/api/token"
 PATHFINDER_URL = "https://api-partner.spotify.com/pathfinder/v2/query"
