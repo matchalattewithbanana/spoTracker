@@ -302,9 +302,16 @@ if __name__ == "__main__":
         parser.add_argument("--port", type=int, default=None, help="Desktop callback port (default: first free port starting at 8766)")
         parser.add_argument("--gui", action="store_true", help="Show a graphical QR code")
         parser.add_argument("--manual", action="store_true", help="Pair using Tempo manual entry instead of a QR")
+        parser.add_argument("--direct", action="store_true", help="Connect directly to phone; no desktop callback")
+        parser.add_argument("--phone", help="Phone IPv4 address for direct mode")
         args = parser.parse_args()
         try:
-            connection = tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui, manual=args.manual)
+            if args.direct:
+                if args.gui or args.manual or args.ip or args.port is not None:
+                    raise ValueError("--direct only accepts optional --phone ADDRESS")
+                connection = tempo_sync.pair_direct(save_dir,phone_ip=args.phone)
+            else:
+                connection = tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui, manual=args.manual)
             if args.gui:
                 pu.show_message("SpoTracker — Tempo", f"Pairing saved. Receiver: {connection}", "info" if connection == "Connected" else "warning")
             if connection != "Connected":

@@ -174,3 +174,42 @@ def test_duplicate_pairing_is_rejected(tmp_path):
     with pu.FileLock(tmp_path/'tempo-pair.lock'):
         with pytest.raises(RuntimeError,match='already open'):
             ts.pair(tmp_path)
+
+
+def test_direct_pairing_verifies_encrypted_phone_ping(tmp_path, monkeypatch):
+    import pytest
+    from contextlib import closing
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import threading
+    token='a'*32
+    mode={'encrypted':False}
+    class Receiver(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            assert self.path=='/api/ping'
+            assert self.headers['Authorization']=='Bearer '+token
+            payload=json.dumps({'ok':True,'device_name':'Phone'}).encode()
+            if mode['encrypted']:
+                payload=ts.encrypt(payload,token)
+            self.send_response(200)
+            if mode['encrypted']:
+                self.send_header('X-Tempo-Encrypted','1')
+                self.send_header('X-Tempo-Compressed','1')
+            self.send_header('Content-Length',str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+    with HTTPServer(('127.0.0.1',0),Receiver) as server:
+        monkeypatch.setattr(ts,'private_ip',lambda ip:ip)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with pytest.raises(RuntimeError):
+                ts.connect_direct(tmp_path,'127.0.0.1',token,server.server_port)
+            assert not ts.status(tmp_path)['paired']
+            mode['encrypted']=True
+            assert ts.connect_direct(tmp_path,'127.0.0.1',token,server.server_port)=='Connected'
+            with closing(ts.db(tmp_path)) as conn:
+                assert ts.config(conn)['token']==token
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)

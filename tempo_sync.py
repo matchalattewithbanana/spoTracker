@@ -155,6 +155,51 @@ def callback_pairing(private, headers, body, peer, manual_token=None):
         raise ValueError("Invalid phone port")
     return dict(ip=address,port=port,token=token,name=socket.gethostname(),phone_name=str(data.get("device_name","Tempo"))[:120])
 
+def connect_direct(root, phone_ip, token, port=8765):
+    """Enroll using the token entered into Tempo, without a desktop listener.
+    Require a cryptographically verified response before replacing a saved pairing.
+    """
+    from contextlib import closing
+    import platform_utils as pu
+    phone_ip = private_ip(phone_ip)
+    if not 1 <= int(port) <= 65535 or not 16 <= len(token) <= 128:
+        raise ValueError("Invalid phone receiver port or token length")
+    headers = signed_headers(token)
+    headers["X-Tempo-Encrypted"] = "1"
+    request = Request(f"http://{phone_ip}:{port}/api/ping", headers=headers)
+    try:
+        with local_opener().open(request, timeout=5) as response:
+            raw = response.read(1024*1024+1)
+            if len(raw) > 1024*1024 or response.headers.get("X-Tempo-Encrypted") != "1":
+                raise ValueError("Phone did not return authenticated encrypted data")
+            reply = json.loads(decrypt(raw, token, compressed=response.headers.get("X-Tempo-Compressed") == "1"))
+        if reply.get("ok") is not True:
+            raise ValueError("Phone did not acknowledge connection")
+    except Exception as exc:
+        raise RuntimeError(f"Direct connection failed ({type(exc).__name__}). Ensure Tempo is Listening on the phone address, the token matches, and both devices are on the same reachable network.") from exc
+    pairing = dict(ip=phone_ip,port=int(port),token=token,name=socket.gethostname(),phone_name=str(reply.get("device_name","Tempo"))[:120])
+    with pu.FileLock(root / "tempo-sync.lock"), closing(db(root)) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO config VALUES ('pairing',?)",(json.dumps(pairing),))
+        conn.execute("DELETE FROM config WHERE key IN ('retry_at','last_error')")
+    print(f"Connected to {pairing['phone_name']} at {phone_ip}:{port}. No desktop callback required.",flush=True)
+    return "Connected"
+
+def pair_direct(root, phone_ip=None):
+    import platform_utils as pu
+    lock = pu.FileLock(root / "tempo-pair.lock")
+    if not lock.acquire(blocking=False):
+        raise RuntimeError("Another pairing session is already open.")
+    try:
+        token = os.urandom(16).hex()
+        print("In Tempo 5.2.4 or newer, open Desktop Link → Manual entry → Direct connection (no desktop callback).",flush=True)
+        print(f"Enter this private token in Tempo and tap Connect: {token}",flush=True)
+        print("Keep the token private. Do not post it in logs or screenshots.",flush=True)
+        input("Once Tempo shows Listening, press Enter here (Ctrl+C to cancel): ")
+        phone_ip = phone_ip or input("Enter the PHONE IP shown in Tempo (without :8765): ").strip()
+        return connect_direct(root,phone_ip,token)
+    finally:
+        lock.release()
+
 def pairing_listener(ip, port, handler):
     """Use the preferred port, or a free nearby port when none was requested.
     Explicit port choices are never silently changed.
