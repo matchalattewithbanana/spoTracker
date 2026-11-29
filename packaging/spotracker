@@ -26,7 +26,8 @@ SpoTracker — local listening statistics
   spotracker now             Show current song and last saved play
   spotracker memory          Show tracker RAM and peak usage
   spotracker autostart       Enable tracking at login
-  spotracker pair --gui      Connect using a graphical QR code
+  spotracker pair           Scan one QR; find Tempo automatically (Tempo 5.2.5+)
+  spotracker pair --gui      Same automatic QR pairing
   spotracker pair --manual   Connect using IP, port and a private token
   spotracker pair --direct   Connect directly to phone (Tempo 5.2.4+)
                             Both accept optional --ip / --port; defaults to a free port 8766–8775

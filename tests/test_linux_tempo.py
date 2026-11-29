@@ -213,3 +213,33 @@ def test_direct_pairing_verifies_encrypted_phone_ping(tmp_path, monkeypatch):
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+def test_discovery_proof_does_not_send_token(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    token='ab'*32
+    mode={'valid':True}
+    class Receiver(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_GET(self):
+            assert self.path=='/api/pair/probe'
+            assert not self.headers.get('Authorization')
+            nonce=self.headers['X-Tempo-Probe-Nonce']
+            assert self.headers['X-Tempo-Probe-Proof']==ts.discovery_proof(token,'request',nonce)
+            reply=json.dumps(dict(ok=True,proof=ts.discovery_proof(token,'response',nonce) if mode['valid'] else 'wrong')).encode()
+            self.send_response(200)
+            self.send_header('Content-Length',str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+    with HTTPServer(('127.0.0.1',0),Receiver) as server:
+        monkeypatch.setattr(ts,'private_ip',lambda ip:ip)
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            assert ts.verify_discovery('127.0.0.1',token,server.server_port)
+            mode['valid']=False
+            assert not ts.verify_discovery('127.0.0.1',token,server.server_port)
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)

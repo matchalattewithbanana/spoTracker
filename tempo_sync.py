@@ -200,6 +200,143 @@ def pair_direct(root, phone_ip=None):
     finally:
         lock.release()
 
+def discovery_proof(token, direction, nonce):
+    return hmac.new(token.encode(), f"tempo-discovery-{direction}-v1\n{nonce}".encode(), hashlib.sha256).hexdigest()
+
+def verify_discovery(phone_ip, token, port=8765):
+    """Prove possession of the scanned QR secret without sending it over mDNS/HTTP."""
+    nonce = os.urandom(16).hex()
+    request = Request(f"http://{private_ip(phone_ip)}:{int(port)}/api/pair/probe",
+        headers={"X-Tempo-Probe-Nonce":nonce,"X-Tempo-Probe-Proof":discovery_proof(token,"request",nonce)})
+    try:
+        with local_opener().open(request,timeout=2) as response:
+            body=response.read(4097)
+        if len(body)>4096:
+            return False
+        reply=json.loads(body)
+        return reply.get("ok") is True and hmac.compare_digest(reply.get("proof",""),discovery_proof(token,"response",nonce))
+    except (OSError,ValueError,TypeError):
+        return False
+
+def discover_phone(token, stop, manual_addresses, progress, timeout=150):
+    from zeroconf import Zeroconf, ServiceBrowser, ServiceListener, IPVersion
+    import queue
+    service_type="_tempo._tcp.local."
+    events=queue.Queue(maxsize=128)
+    class Listener(ServiceListener):
+        def add_service(self,zc,kind,name):
+            try: events.put_nowait(name)
+            except queue.Full: pass
+        def update_service(self,zc,kind,name): self.add_service(zc,kind,name)
+        def remove_service(self,zc,kind,name): pass
+    deadline=time.monotonic()+timeout
+    candidates=set()
+    with Zeroconf(ip_version=IPVersion.V4Only) as zc:
+        browser=ServiceBrowser(zc,service_type,Listener())
+        try:
+            while not stop.is_set() and time.monotonic()<deadline:
+                for _ in range(32):
+                    try: name=events.get_nowait()
+                    except queue.Empty: break
+                    info=zc.get_service_info(service_type,name,timeout=600)
+                    if info and info.port==8765:
+                        for address in info.parsed_addresses(IPVersion.V4Only):
+                            try: candidates.add(private_ip(address))
+                            except ValueError: pass
+                    if stop.is_set(): return None
+                while True:
+                    try: address=manual_addresses.get_nowait()
+                    except queue.Empty: break
+                    candidates.add(address)
+                if candidates:
+                    progress("Checking discovered Tempo receivers…")
+                for address in sorted(candidates):
+                    if stop.is_set() or time.monotonic()>=deadline: return None
+                    if verify_discovery(address,token):
+                        return address
+                stop.wait(1.5)
+        finally:
+            browser.cancel()
+    return None
+
+def pair_easy(root, phone_ip=None):
+    """One scan: a private QR secret, mDNS discovery and authenticated phone connection.
+    No desktop HTTP listener, address or port in the QR.
+    """
+    import platform_utils as pu
+    import threading
+    import queue
+    import tkinter as tk
+    from tkinter import ttk
+    from PIL import ImageTk
+    import qrcode
+    lock=pu.FileLock(root/"tempo-pair.lock")
+    if not lock.acquire(blocking=False):
+        raise RuntimeError("Another pairing window is already open.")
+    stop=threading.Event()
+    try:
+        token=os.urandom(32).hex()
+        qr=qrcode.QRCode(box_size=8,border=5)
+        qr.add_data(json.dumps(dict(v=1,token=token,device_name=socket.gethostname()[:32]),separators=(',',':')),optimize=0)
+        qr.make(fit=True)
+        window=tk.Tk()
+        window.title("Connect Tempo")
+        picture=ImageTk.PhotoImage(qr.make_image().convert("RGB"))
+        ttk.Label(window,text="Scan in Tempo 5.2.5+ → Desktop Link",font=("TkDefaultFont",12,"bold")).pack(padx=20,pady=(16,4))
+        ttk.Label(window,image=picture).pack(padx=12,pady=4)
+        state=tk.StringVar(value="Waiting for your phone. No address or token to type.")
+        ttk.Label(window,textvariable=state,wraplength=420,justify="center").pack(padx=16,pady=8)
+        manual=queue.Queue()
+        if phone_ip: manual.put(private_ip(phone_ip))
+        messages=queue.Queue()
+        result={}
+        def worker():
+            try:
+                address=discover_phone(token,stop,manual,lambda msg: messages.put(msg))
+                if address and not stop.is_set():
+                    connect_direct(root,address,token)
+                    result["connected"]=True
+                elif not stop.is_set():
+                    result["error"]="No verified phone found. Keep Tempo open and check that Wi-Fi permits local device discovery. You can retry with only the phone IP."
+            except Exception as exc:
+                result["error"]=str(exc)
+            finally:
+                result["done"]=True
+        def submit():
+            try:
+                manual.put(private_ip(address_var.get().strip()))
+                state.set("Checking the phone address…")
+            except ValueError:
+                state.set("Enter the phone IPv4 address shown in Tempo.")
+        fallback=ttk.Frame(window)
+        fallback.pack(padx=16,pady=(4,12),fill="x")
+        ttk.Label(fallback,text="Discovery blocked? Enter only the phone IP:").pack(anchor="w")
+        address_var=tk.StringVar(value=phone_ip or "")
+        ttk.Entry(fallback,textvariable=address_var,width=22).pack(side="left",padx=(0,6))
+        ttk.Button(fallback,text="Find phone",command=submit).pack(side="left")
+        thread=threading.Thread(target=worker,daemon=True)
+        def close():
+            stop.set()
+            window.destroy()
+        window.protocol("WM_DELETE_WINDOW",close)
+        def poll():
+            while True:
+                try: state.set(messages.get_nowait())
+                except queue.Empty: break
+            if result.get("done"):
+                window.destroy()
+            else: window.after(200,poll)
+        thread.start()
+        window.after(200,poll)
+        window.mainloop()
+        stop.set()
+        thread.join(timeout=4)
+        if result.get("connected"): return "Connected"
+        raise RuntimeError(result.get("error","Pairing canceled"))
+    finally:
+        stop.set()
+        lock.release()
+
 def pairing_listener(ip, port, handler):
     """Use the preferred port, or a free nearby port when none was requested.
     Explicit port choices are never silently changed.

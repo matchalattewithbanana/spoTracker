@@ -13,7 +13,7 @@ jobs:
     container: archlinux:base-devel
     steps:
       - name: Install build tools
-        run: pacman -Syu --noconfirm --needed git sudo nodejs python python-pytest playerctl tk python-pillow python-psutil python-websocket-client python-cryptography python-qrcode
+        run: pacman -Syu --noconfirm --needed git sudo nodejs python python-pytest playerctl tk python-pillow python-psutil python-websocket-client python-cryptography python-qrcode python-zeroconf
       - uses: actions/checkout@v4
       - name: Build and test unprivileged
         shell: bash
