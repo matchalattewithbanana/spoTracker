@@ -156,3 +156,21 @@ def test_artist_history_compacts_track_identity_and_guest_counts(tmp_path,monkey
     payload=json.loads(page.split('const ARTIST_HISTORY = ',1)[1].split(';\n',1)[0])
     assert payload['artists']==['A','Guest','B']
     assert payload['rows']==[[738886,0,0,30,1,1],[738887,0,0,40,1,1],[738887,2,1,50,1]]
+
+
+def test_track_report_stream_preserves_replay_gap(tmp_path,monkeypatch):
+    import get_stats as stats
+    monkeypatch.setattr(stats,'output_folder',tmp_path)
+    monkeypatch.setattr(stats,'MIN_LISTEN_SECONDS',20)
+    monkeypatch.setattr(stats,'data',[
+        stats.TrackEntry('A','Song',30,'01-01-2024','12:00:00'),
+        stats.TrackEntry('B','Other',35,'01-01-2024','12:01:00'),
+        stats.TrackEntry('A','Song',5,'01-01-2024','12:02:00'),
+        stats.TrackEntry('A','Song',60,'02-01-2024','12:00:00'),
+    ])
+    page=stats.generate_tracks_report().read_text()
+    rows=json.loads(page.split('const ALL_TRACKS = ',1)[1].split(';\n',1)[0])
+    assert rows[0]['totalPlays']==3 and rows[0]['validPlays']==2
+    assert rows[0]['gap']==1 and rows[0]['firstPlayed']=='2024-01-01'
+    assert rows[0]['perc']==66.67
+    assert rows[1]['gap'] is None

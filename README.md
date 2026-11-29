@@ -124,3 +124,5 @@ Use `spotracker now` to inspect playback without opening a browser and `spotrack
 Tempo sync now retains queued events when the receiver sends an invalid acknowledgement and reports whether the Android receiver needs updating. The report cache is invalidated only by report settings, history, date or application version, not playback-source switches. Android QR decoding and encrypted response corrections are in the Tempo repository; an updated APK is needed for those fixes.
 
 The Top Artists report uses compact integer identifiers for daily listening totals. Artist names are stored once, dates use day numbers, and unique-track and guest counts remain available for every date range.
+
+The Tracks report now accumulates statistics in a single per-song map and streams its output; valid-play percentages, first played dates, replay gaps and playlist filters are retained. Artist and track names are rendered as text rather than HTML.

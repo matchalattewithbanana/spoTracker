@@ -296,7 +296,7 @@ const compareText = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 function init() {
-	const counts = {};
+	const counts = Object.create(null);
 	ALL_TRACKS.forEach(t => { counts[t.artist] = (counts[t.artist] || 0) + 1; });
 	ARTISTS = Object.keys(counts).sort(compareText).map(name => ({ name, count: counts[name] }));
 
@@ -366,12 +366,14 @@ function renderPage() {
 		const badge     = t.recent ? '<span class="badge-recent">Recent</span>' : "";
 		const tr        = document.createElement("tr");
 		tr.innerHTML =
-			`<td class="cell-strong" translate="no">${t.artist}</td>` +
-			`<td translate="no">${t.track}${badge}</td>` +
+			`<td class="cell-strong" translate="no"></td>` +
+			`<td translate="no">${badge}</td>` +
 			`<td class="num">${t.validPlays}/${t.totalPlays}</td>` +
 			`<td class="num perc-cell ${percClass}">${t.perc}%</td>` +
 			`<td class="num cell-soft">${t.gap === null ? "—" : t.gap}</td>` +
 			`<td class="num cell-soft">${t.firstPlayed.split("-").reverse().join("-")}</td>`;
+		tr.cells[0].textContent = t.artist;
+		tr.cells[1].prepend(document.createTextNode(t.track));
 		frag.appendChild(tr);
 	});
 

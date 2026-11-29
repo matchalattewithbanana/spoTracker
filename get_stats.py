@@ -2,7 +2,7 @@ import json
 import shutil
 import sys
 import unicodedata
-from collections import Counter, OrderedDict
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 import os
@@ -157,73 +157,49 @@ def generate_tracks_report() -> Path:
         )
         raise SystemExit(1)
 
-    tracks_by_artist: dict = {}
-    today  = datetime.today()
-    window = timedelta(days=RECENT_DAYS)
-    recent_map: dict = {} # (artist, track) -> played in the last RECENT_DAYS days
-    first_played: dict = {}  # (artist, track) -> date of the first record (ISO, for sorting)
-    last_index: dict = {}    # (artist, track) -> index of its latest valid play
-    gap_map: dict = {}       # (artist, track) -> valid plays between its two most recent plays
-    valid_index = 0          # data is chronological, so this is a running play counter
-
+    # One accumulator per distinct song. No separate maps for recency,
+    # first-play date and replay gaps, and no duplicate list of output rows.
+    tracks = {}
+    cutoff = datetime.today() - timedelta(days=RECENT_DAYS)
+    valid_index = 0
     for entry in data:
-        artist  = entry.artist
-        track   = entry.track
-        seconds = entry.seconds_listened
-        date    = parse_day(entry.date)
-        key     = (artist, track)
-
-        tracks_by_artist.setdefault(artist, {})
-        if track not in tracks_by_artist[artist]:
-            tracks_by_artist[artist][track] = {"plays": 0, "valid_plays": 0}
-            recent_map[key] = False
-            first_played[key] = date.strftime("%Y-%m-%d")
-
-        tracks_by_artist[artist][track]["plays"] += 1
-        if is_play(seconds):
-            tracks_by_artist[artist][track]["valid_plays"] += 1
-            if date >= today - window:
-                recent_map[key] = True
-            if key in last_index:
-                gap_map[key] = valid_index - last_index[key] - 1
-            last_index[key] = valid_index
+        key = (entry.artist, entry.track)
+        day = parse_day(entry.date)
+        stats = tracks.get(key)
+        if stats is None:
+            # total, valid, recent, earliest, last valid index, gap
+            stats = tracks[key] = [0, 0, False, day, None, None]
+        stats[0] += 1
+        stats[3] = min(stats[3], day)
+        if is_play(entry.seconds_listened):
+            stats[1] += 1
+            stats[2] = stats[2] or day >= cutoff
+            if stats[4] is not None:
+                stats[5] = valid_index - stats[4] - 1
+            stats[4] = valid_index
             valid_index += 1
 
-    sorted_artists = OrderedDict(
-        (a, OrderedDict(sorted(t.items(), key=lambda x: sort_key(x[0]))))
-        for a, t in sorted(tracks_by_artist.items(), key=lambda x: sort_key(x[0]))
-    )
-
-    tracks_list = []
-    for artist, tracks in sorted_artists.items():
-        for track, stats in tracks.items():
-            if stats["plays"] == 0:
-                continue
-            perc   = round(stats["valid_plays"] / stats["plays"] * 100, 2)
-            recent = recent_map.get((artist, track), False)
-            tracks_list.append({
-                "artist":     artist,
-                "track":      track,
-                "validPlays": stats["valid_plays"],
-                "totalPlays": stats["plays"],
-                "perc":       perc,
-                "recent":     recent,
-                "gap":        gap_map.get((artist, track)),
-                "firstPlayed": first_played[(artist, track)],
-                "key":        feats.song_key(artist, track),
-            })
-
-    html = (
-        template
-        .replace("{{ tracks_json }}", script_json(tracks_list))
-        .replace("{{ limiar_baixo }}", str(LOW_PERC_THRESHOLD))
+    template = (template.replace("{{ limiar_baixo }}", str(LOW_PERC_THRESHOLD))
         .replace("{{ high_perc }}", str(HIGH_PERC_THRESHOLD))
         .replace("{{ min_listen }}", str(MIN_LISTEN_SECONDS))
         .replace("{{ recent_days }}", str(RECENT_DAYS))
-    )
-
+        .replace("{{ app_name }}", APP_NAME)
+        .replace("{{ api_port }}", str(spotify_api.PORT)))
+    prefix, suffix = template.split("{{ tracks_json }}", 1)
     out = output_folder / "tracks-by-artist.html"
-    out.write_text(html.replace("{{ app_name }}", APP_NAME).replace("{{ api_port }}", str(spotify_api.PORT)), encoding="utf-8")
+    with out.open("w", encoding="utf-8") as stream:
+        stream.write(prefix)
+        stream.write("[")
+        for index, (artist, track) in enumerate(sorted(tracks, key=lambda key: (sort_key(key[0]), sort_key(key[1])))):
+            total, valid, recent, first, _, gap = tracks[(artist, track)]
+            row = dict(artist=artist, track=track, validPlays=valid, totalPlays=total,
+                       perc=round(valid/total*100,2), recent=recent, gap=gap,
+                       firstPlayed=first.strftime("%Y-%m-%d"), key=feats.song_key(artist, track))
+            if index:
+                stream.write(",")
+            stream.write(script_json(row,separators=(",",":")))
+        stream.write("]")
+        stream.write(suffix)
     return out
 
 
