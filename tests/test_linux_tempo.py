@@ -51,6 +51,7 @@ def test_queue_skips_short_plays(tmp_path):
 def test_kde_connect_and_source_preference(monkeypatch):
     import settings
     monkeypatch.setattr(settings,"load",lambda:dict(settings.DEFAULTS))
+    monkeypatch.setattr(pu,"_source_settings",None)
     monkeypatch.setattr(pu,"_selected_player","")
     remote="kdeconnect.mpris_phone\tPlaying\tThe Marías\tNo One Noticed\t\t68000000\t236000000\n"
     native="spotify\tPaused\tOther\tSong\t\t0\t200000000\n"
@@ -59,6 +60,7 @@ def test_kde_connect_and_source_preference(monkeypatch):
     assert state.source=="remote" and state.position==68
     assert state.title=="No One Noticed"
     monkeypatch.setattr(settings,"load",lambda:dict(settings.DEFAULTS,track_kde_connect=False))
+    monkeypatch.setattr(pu,"_source_settings",None)
     assert pu._now_playing_linux().source=="native"
 
 def test_remote_handoff_and_replay():
@@ -74,3 +76,22 @@ def test_remote_handoff_and_replay():
     assert t.update(remote._replace(position=1),121)
     assert records[0][0]=="remote"
     assert records[0][1][2]==21
+
+
+def test_signed_pairing_uses_authenticated_peer():
+    import pytest
+    import time
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding,PublicFormat
+    a,b=ec.generate_private_key(ec.SECP256R1()),ec.generate_private_key(ec.SECP256R1())
+    public=lambda k:ts.b64(k.public_key().public_bytes(Encoding.X962,PublicFormat.UncompressedPoint))
+    token=ts.token_for(b,public(a))
+    body=json.dumps({"phone_pub_key":public(b),"phone_ip":"10.8.0.2","phone_port":8765,"device_name":"Phone"}).encode()
+    headers=ts.signed_headers(token,body)
+    result=ts.callback_pairing(a,headers,body,"192.168.1.5")
+    assert result["ip"]=="192.168.1.5" and result["token"]==token
+    with pytest.raises(ValueError):
+        ts.callback_pairing(a,dict(headers,Authorization="Bearer wrong"),body,"192.168.1.5")
+
+def test_unpaired_diagnostics(tmp_path):
+    assert "not paired" in ts.diagnostics(tmp_path)

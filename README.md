@@ -99,3 +99,22 @@ KDE Connect sessions are now discovered alongside native Spotify. Only one playi
 The local Overview displays the current source, observed listening duration and last saved record. Use `spotracker doctor` to inspect all detected players and the actual tracker state. Brief missing metadata pauses observation for up to eight seconds rather than immediately splitting a play. New records are saved when the song changes, repeats, disconnects or the service stops. Tempo backup import retains its existing overlap reconciliation.
 
 Package tests use temporary loopback ports and isolated data directories, so `spotracker update` can run while the installed tracker continues listening. The normal dashboard remains on port 47815.
+
+
+### Pairing and diagnosing Tempo
+
+Use `spotracker pair --gui` for a graphical QR or open Settings → Connect phone.
+Pairing uses desktop TCP 8766 by default, with a three-minute window; the phone's
+Tempo receiver uses TCP 8765. Select a different desktop interface with
+`spotracker pair --ip 192.168.1.10` (replace the example with your LAN address).
+Only permit inbound pairing traffic from your trusted LAN/phone if the firewall blocks it.
+Tempo must be above 20% battery and both devices must be mutually reachable.
+`spotracker tempo` now checks the signed phone receiver even with an empty queue and
+shows the last successful sync and error. The protocol remains encrypted v3;
+pairing SpoTracker can replace the extension's one active Tempo pairing.
+
+Idle tracking polls every three seconds rather than every second; active playback
+retains one-second sampling. Source settings reload only after changes. Large JSON
+API responses spill to a temporary file instead of duplicating the entire response
+in memory; playlist cache writes stream to disk. Query discovery is lazy rather
+than launching a second browser immediately after Spotify login.

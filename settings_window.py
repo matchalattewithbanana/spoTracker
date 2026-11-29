@@ -197,6 +197,13 @@ def _run_dialog(regenerate, import_history=None):
 
         import_btn.configure(command=run_import)
 
+    if __import__('sys').platform.startswith('linux'):
+        import subprocess
+        ttk.Label(frm, text='Tempo connection', font=('TkDefaultFont', 10, 'bold')).grid(row=row, column=0, columnspan=3, sticky='w', pady=(14,6))
+        row += 1
+        ttk.Button(frm, text='Connect phone (QR code)', command=lambda: subprocess.Popen(pu.get_launch_command('--tempo-pair','--gui'))).grid(row=row,column=0,sticky='w')
+        row += 1
+
     error = tk.StringVar()
     ttk.Label(frm, textvariable=error, foreground="#c0392b", wraplength=420).grid(
         row=row, column=0, columnspan=3, sticky="w", pady=(6, 0))

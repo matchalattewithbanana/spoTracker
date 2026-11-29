@@ -295,13 +295,27 @@ def self_test():
 if __name__ == "__main__":
     if "--tempo-pair" in sys.argv:
         import tempo_sync
-        tempo_sync.pair(save_dir)
+        import argparse
+        parser = argparse.ArgumentParser(prog="spotracker pair")
+        parser.add_argument("--tempo-pair", action="store_true", help=argparse.SUPPRESS)
+        parser.add_argument("--ip", help="Desktop LAN IPv4 address")
+        parser.add_argument("--port", type=int, default=tempo_sync.PAIR_PORT)
+        parser.add_argument("--gui", action="store_true", help="Show a graphical QR code")
+        args = parser.parse_args()
+        try:
+            tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui)
+        except (OSError, ValueError, RuntimeError) as exc:
+            print(f"Tempo pairing: {exc}", file=sys.stderr)
+            sys.exit(1)
     elif "--tempo-unpair" in sys.argv:
         import tempo_sync
         tempo_sync.unpair(save_dir)
     elif "--tempo-status" in sys.argv:
         import tempo_sync
         print(tempo_sync.status(save_dir))
+    elif "--tempo-doctor" in sys.argv:
+        import tempo_sync
+        print(tempo_sync.diagnostics(save_dir))
     elif "--tempo-sync" in sys.argv:
         import tempo_sync
         print(tempo_sync.sync_once(save_dir))
@@ -342,7 +356,9 @@ if __name__ == "__main__":
                     _tracker.stop(last)
                 tracking_tick(now)
                 last = now
-                stop.wait(timeSleep)
+                # Active playback stays responsive; idle polls are less frequent.
+                snapshot = live_status.snapshot()
+                stop.wait(1 if snapshot['status'] in ('playing','paused','reconnecting') else 3)
         finally:
             _tracker.stop(time.monotonic())
             instanceLock.release()

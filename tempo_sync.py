@@ -77,15 +77,80 @@ def private_ip(value):
         raise ValueError("Use a private LAN IPv4 address")
     return str(ip)
 
-def pair(root):
+PAIR_PORT = 8766
+
+def lan_addresses():
+    """Prefer usable physical LAN interfaces over VPN/container addresses."""
+    import psutil
+    stats = psutil.net_if_stats()
+    found = []
+    for name, addresses in psutil.net_if_addrs().items():
+        if name not in stats or not stats[name].isup:
+            continue
+        for address in addresses:
+            if address.family != socket.AF_INET:
+                continue
+            try:
+                ip = private_ip(address.address)
+            except ValueError:
+                continue
+            priority = 0 if name.startswith(('wl','en','eth')) else 1
+            if name.startswith(('tun','tap','wg','docker','br-','virbr','veth','tailscale')):
+                priority = 2
+            found.append((priority,name,ip))
+    return [(name, ip) for _,name,ip in sorted(set(found))]
+
+def signed_headers(token, body=b'{}'):
+    ts, nonce = int(time.time()), str(uuid.uuid4())
+    return {"Authorization":"Bearer "+token,"X-Tempo-Signature":signature(token,body,ts,nonce),
+            "X-Tempo-Timestamp":str(ts),"X-Tempo-Nonce":nonce}
+
+def ping(pairing):
+    """Check the authenticated phone receiver, even when there is nothing to sync."""
+    from urllib.error import HTTPError, URLError
+    try:
+        request = Request(f"http://{private_ip(pairing['ip'])}:{int(pairing['port'])}/api/ping",
+                          headers=signed_headers(pairing['token']))
+        with local_opener().open(request, timeout=4) as response:
+            result = json.load(response)
+        if result.get("ok") is not True:
+            return "Phone returned an invalid ping"
+        return "Connected"
+    except HTTPError as exc:
+        if exc.code in (401,403):
+            return "Pairing rejected — another desktop or extension may have replaced it"
+        if exc.code == 503:
+            return "Phone receiver unavailable (check battery and Tempo Desktop Link)"
+        return f"Phone returned HTTP {exc.code}"
+    except (URLError, OSError, ValueError):
+        return "Phone unreachable — check Wi-Fi, receiver, firewall or changed IP"
+
+def callback_pairing(private, headers, body, peer):
+    """Validate the existing Tempo v3 callback and use the authenticated LAN peer."""
+    data = json.loads(body)
+    token = token_for(private, data["phone_pub_key"])
+    ts, nonce = headers["X-Tempo-Timestamp"], headers["X-Tempo-Nonce"]
+    if abs(time.time() - int(ts)) > 120 or not nonce or not hmac.compare_digest(headers.get("Authorization",""), "Bearer "+token) or not hmac.compare_digest(headers.get("X-Tempo-Signature",""), signature(token,body,ts,nonce)):
+        raise ValueError("Invalid pairing signature or device clocks differ")
+    # Android may report a different interface (VPN/hotspot). The actual
+    # authenticated callback peer is the reachable address to verify.
+    address = private_ip(peer)
+    port = int(data["phone_port"])
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid phone port")
+    return dict(ip=address,port=port,token=token,name=socket.gethostname(),phone_name=str(data.get("device_name","Tempo"))[:120])
+
+def pair(root, ip=None, port=PAIR_PORT, gui=False):
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from contextlib import closing
     import qrcode
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        sock.connect(("192.168.0.1", 9))
-        default = sock.getsockname()[0]
-    ip = private_ip(input(f"Desktop LAN IP [{default}]: ").strip() or default)
+    addresses = lan_addresses()
+    if not ip:
+        if not addresses:
+            raise RuntimeError("No private LAN address found. Connect to Wi-Fi or Ethernet, then run spotracker pair --ip ADDRESS.")
+        ip = addresses[0][1]
+    ip = private_ip(ip)
     private = ec.generate_private_key(ec.SECP256R1())
     public = b64(private.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint))
     result = {}
@@ -94,46 +159,72 @@ def pair(root):
         def do_POST(self):
             try:
                 if self.path != "/api/pair/confirm" or result:
-                    raise ValueError("unexpected callback")
+                    raise ValueError("Unexpected callback")
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 8192:
-                    raise ValueError("invalid size")
+                    raise ValueError("Invalid callback size")
                 self.connection.settimeout(5)
                 body = self.rfile.read(length)
-                data = json.loads(body)
-                token = token_for(private, data["phone_pub_key"])
-                ts, nonce = self.headers["X-Tempo-Timestamp"], self.headers["X-Tempo-Nonce"]
-                if abs(time.time() - int(ts)) > 120 or not hmac.compare_digest(self.headers.get("Authorization",""), "Bearer "+token) or not hmac.compare_digest(self.headers.get("X-Tempo-Signature",""), signature(token, body, ts, nonce)):
-                    raise ValueError("invalid signature")
-                address = private_ip(data["phone_ip"])
-                port = int(data["phone_port"])
-                if address != self.client_address[0] or not 1 <= port <= 65535:
-                    raise ValueError("unexpected phone endpoint")
-                result.update(ip=address, port=port, token=token, name=socket.gethostname())
+                result.update(callback_pairing(private,self.headers,body,self.client_address[0]))
                 self.send_response(200)
                 self.end_headers()
-            except Exception:
+            except Exception as exc:
+                # Never print raw credentials or payload.
+                print(f"Pairing callback rejected ({type(exc).__name__}). Check both device clocks and Tempo version.", flush=True)
                 self.send_response(400)
                 self.end_headers()
-    with HTTPServer((ip, 0), Handler) as server:
-        qr = qrcode.QRCode()
-        qr.add_data(json.dumps(dict(ip=ip,port=server.server_port,pub_key=public,device_name=socket.gethostname(),v=3)))
-        qr.print_ascii(invert=True)
-        print("Scan using Tempo > Desktop Link. Same trusted Wi-Fi. Waiting up to 120 seconds.")
-        server.timeout=1
-        deadline=time.monotonic()+120
-        while not result and time.monotonic()<deadline:
-            server.handle_request()
+    try:
+        server = HTTPServer((ip, port), Handler)
+    except OSError as exc:
+        raise RuntimeError(f"Cannot listen on {ip}:{port}: {exc}. Try spotracker pair --ip ADDRESS --port PORT.") from exc
+    with server:
+        qr = qrcode.QRCode(box_size=6,border=4)
+        qr.add_data(json.dumps(dict(ip=ip,port=server.server_port,pub_key=public,device_name=socket.gethostname(),v=3),separators=(',',':')))
+        qr.make(fit=True)
+        print("Available LAN addresses: "+", ".join(f"{name}: {address}" for name,address in addresses),flush=True)
+        print(f"Pairing on {ip}:{server.server_port} — scan in Tempo > Desktop Link. Same trusted network, phone battery above 20%.",flush=True)
+        print(f"If pairing times out, allow inbound TCP {server.server_port} from your phone on the desktop firewall (do not disable it).",flush=True)
+        deadline=time.monotonic()+180
+        if gui:
+            import tkinter as tk
+            from tkinter import ttk
+            from PIL import ImageTk
+            window=tk.Tk()
+            window.title("Connect SpoTracker to Tempo")
+            picture=ImageTk.PhotoImage(qr.make_image().convert("RGB"))
+            ttk.Label(window,image=picture).pack(padx=16,pady=12)
+            ttk.Label(window,text=f"Scan in Tempo → Desktop Link\n{ip}:{server.server_port}\nBoth devices must be on the same network.",justify="center").pack(pady=8)
+            server.timeout=0
+            def poll():
+                server.handle_request()
+                if result or time.monotonic()>=deadline:
+                    window.destroy()
+                else:
+                    window.after(100,poll)
+            window.after(100,poll)
+            window.mainloop()
+        else:
+            qr.print_ascii(invert=True)
+            server.timeout=1
+            while not result and time.monotonic()<deadline:
+                server.handle_request()
     if not result:
-        raise RuntimeError("Pairing timed out")
+        raise RuntimeError(f"No valid callback received at {ip}:{port}. Check the phone's Desktop Link screen, Wi-Fi, VPN routing and inbound firewall. Use --ip to select another address.")
     import platform_utils as pu
     with pu.FileLock(root / "tempo-sync.lock"), closing(db(root)) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO config VALUES ('pairing',?)",(json.dumps(result),))
-        conn.execute("DELETE FROM config WHERE key='retry_at'")
-    print("Paired successfully.")
+        conn.execute("DELETE FROM config WHERE key IN ('retry_at','last_error')")
+    connection = ping(result)
+    print(f"Paired with {result['phone_name']} ({result['ip']}:{result['port']}). Receiver: {connection}",flush=True)
+    return connection
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs): return None
+
+def local_opener():
+    # Never send LAN credentials through a configured HTTP proxy.
+    from urllib.request import ProxyHandler
+    return build_opener(ProxyHandler({}), NoRedirect())
 
 def sync_once(root):
     from contextlib import closing
@@ -151,7 +242,7 @@ def sync_once(root):
         headers = {"Authorization":"Bearer "+token,"X-Tempo-Signature":signature(token,body,ts,nonce),"X-Tempo-Timestamp":str(ts),"X-Tempo-Nonce":nonce,"X-Tempo-Encrypted":"1","X-Tempo-Compressed":"1","Content-Type":"application/json"}
         request = Request(f"http://{private_ip(p['ip'])}:{int(p['port'])}/api/plays",data=body,headers=headers)
         try:
-            with build_opener(NoRedirect()).open(request,timeout=12) as resp:
+            with local_opener().open(request,timeout=12) as resp:
                 raw = resp.read(1024*1024)
                 if resp.headers.get("X-Tempo-Encrypted") != "1":
                     raise ValueError("Expected encrypted acknowledgement")
@@ -164,13 +255,17 @@ def sync_once(root):
                     p["token"]=reply["next_token"]
                     conn.execute("UPDATE config SET value=? WHERE key='pairing'",(json.dumps(p),))
                 conn.executemany("DELETE FROM queue WHERE id=?",[(r[0],) for r in rows])
+                conn.execute("DELETE FROM config WHERE key IN ('last_error','retry_at')")
+                conn.execute("INSERT OR REPLACE INTO config VALUES ('last_sync',?)",(str(int(time.time())),))
             return f"Synced {len(rows)} plays"
         except Exception as exc:
             delay=300
             if getattr(exc,"code",None)==429:
                 try: delay=max(delay,int(exc.headers.get("Retry-After","300")))
                 except (ValueError,TypeError): pass
-            with conn: conn.execute("INSERT OR REPLACE INTO config VALUES ('retry_at',?)",(str(time.time()+delay),))
+            with conn:
+                conn.execute("INSERT OR REPLACE INTO config VALUES ('retry_at',?)",(str(time.time()+delay),))
+                conn.execute("INSERT OR REPLACE INTO config VALUES ('last_error',?)",(f'HTTP {exc.code}' if getattr(exc,'code',None) else type(exc).__name__,))
             raise
 
 def unpair(root):
@@ -184,3 +279,19 @@ def status(root):
     from contextlib import closing
     with closing(db(root)) as conn:
         return {"paired":bool(config(conn)), "queued":conn.execute("SELECT count(*) FROM queue").fetchone()[0]}
+
+
+def diagnostics(root):
+    from contextlib import closing
+    with closing(db(root)) as conn:
+        p = config(conn)
+        queued = conn.execute("SELECT count(*) FROM queue").fetchone()[0]
+        if not p:
+            return f"Tempo: not paired ({queued} queued) — run spotracker pair"
+        meta = dict(conn.execute("SELECT key,value FROM config WHERE key IN ('last_error','last_sync','retry_at')"))
+    lines = [f"Tempo: {p.get('phone_name','Phone')} at {p['ip']}:{p['port']}", f"Receiver: {ping(p)}", f"Queued plays: {queued}"]
+    if meta.get('last_sync'):
+        lines.append("Last successful sync: "+datetime.fromtimestamp(int(meta['last_sync'])).isoformat(sep=' ',timespec='seconds'))
+    if meta.get('last_error'):
+        lines.append("Last sync error: "+meta['last_error'])
+    return '\n'.join(lines)

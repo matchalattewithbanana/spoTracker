@@ -469,7 +469,7 @@ def start_login():
             if data:
                 _store_captured(data)
                 _login_state.set("success", "Logged in.")
-                threading.Thread(target=_rediscover_queries, daemon=True).start()
+                # Query discovery is lazy: don't launch a second Chromium process after login.
             else:
                 _login_state.set("cancelled", "The Spotify window was closed before logging in.")
         except TimeoutError:
@@ -841,7 +841,10 @@ def fetch_playlists(refresh=False):
 
         fresh = {uri: entry for uri, entry in results if entry}
         with _store_lock:
-            _playlists_file.write_text(json.dumps(fresh, ensure_ascii=False), encoding="utf-8")
+            tmp = _playlists_file.with_suffix(".tmp")
+            with tmp.open("w",encoding="utf-8") as stream:
+                json.dump(fresh,stream,ensure_ascii=False,separators=(",",":"))
+            os.replace(tmp,_playlists_file)
         return {
             "fetchedAt": int(time.time() * 1000),
             "playlists": [fresh[uri]["playlist"] for uri, entry in results if entry],
@@ -857,14 +860,23 @@ class Handler(BaseHTTPRequestHandler):
         return host == allowed_host and origin in (None, 'null', f'http://{allowed_host}')
 
     def _send(self, status, data):
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        # Encode incrementally to a temporary buffer (disk spill for large responses).
+        import tempfile
+        with tempfile.SpooledTemporaryFile(max_size=256*1024) as stream:
+            for chunk in json.JSONEncoder(ensure_ascii=False,separators=(',',':')).iterencode(data):
+                stream.write(chunk.encode('utf-8'))
+            length=stream.tell()
+            stream.seek(0)
+            self._send_stream(status,stream,length)
+
+    def _send_stream(self,status,stream,length):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", "null")
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.end_headers()
-        self.wfile.write(body)
+        shutil.copyfileobj(stream,self.wfile,65536)
 
     def do_OPTIONS(self):
         self.send_response(204 if self._origin_allowed() else 403)

@@ -33,6 +33,8 @@ def get_now_playing():
 # Discover all MPRIS instances with a single bounded subprocess per sample.
 _MPRIS_FORMAT = "\t".join(("{{playerInstance}}", "{{status}}", "{{artist}}", "{{title}}", "{{xesam:url}}", "{{position}}", "{{mpris:length}}"))
 _selected_player = ""
+_source_settings = None
+_source_settings_stamp = None
 
 def _seconds(value):
     try:
@@ -70,8 +72,16 @@ def mpris_players():
 def _now_playing_linux():
     """Choose one playing source; prefer the current instance to avoid double-counting."""
     import settings
-    global _selected_player
-    options = settings.load()
+    global _selected_player, _source_settings, _source_settings_stamp
+    path = settings.settings_file()
+    try:
+        stamp = (str(path), path.stat().st_mtime_ns)
+    except OSError:
+        stamp = (str(path), None)
+    if _source_settings is None or stamp != _source_settings_stamp:
+        _source_settings = settings.load()
+        _source_settings_stamp = stamp
+    options = _source_settings
     enabled = {'native': True, 'remote': options['track_kde_connect'], 'web': options['track_spotify_web'], 'other': options['track_other_mpris']}
     players = [p for p in mpris_players() if enabled[p.source]]
     if not players:

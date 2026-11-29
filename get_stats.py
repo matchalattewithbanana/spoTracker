@@ -248,11 +248,13 @@ def generate_top_artists() -> Path:
         item[0] += entry.seconds_listened
         item[1] += 1
     entries_list = []
-    for (artist, track, date, guests), (seconds, plays) in daily.items():
+    while daily:
+        (artist, track, date, guests), (seconds, plays) = daily.popitem()
         item = dict(artist=artist, track=track, date=date, seconds=seconds, plays=plays)
         if guests:
             item['feats'] = guests
         entries_list.append(item)
+    entries_list.reverse()
 
     html = template.replace("{{ entries_json }}", script_json(entries_list))
 
