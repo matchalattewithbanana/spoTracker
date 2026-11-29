@@ -23,6 +23,8 @@ SpoTracker — local listening statistics
   spotracker status          Show background service status
   spotracker doctor          Check all players, recorded playback, API and Tempo
   spotracker logs            Follow tracker logs
+  spotracker now             Show current song and last saved play
+  spotracker memory          Show tracker RAM and peak usage
   spotracker autostart       Enable tracking at login
   spotracker pair [--gui]    Connect to Tempo (optional --ip / --port)
   spotracker tempo           Test phone connection and sync status
@@ -58,6 +60,10 @@ case "${1:-open}" in
     status) service status --no-pager ;;
     autostart) service enable --now ;;
     logs) exec journalctl --user -u spotracker.service -f ;;
+    memory)
+        systemctl --user show spotracker.service -p MemoryCurrent -p MemoryPeak -p TasksCurrent -p CPUUsageNSec
+        echo 'Includes tracker subprocesses and temporary Spotify browser; your normal browser is separate.' ;;
+    now) /usr/bin/python -c 'import urllib.request,json; s=json.load(urllib.request.urlopen("http://127.0.0.1:47815/api/tracking",timeout=2)); print("Tracker:",s["status"],s["artist"],s["title"],str(s["listened"])+"s",s["player"]); print("Last saved:",s["last_saved"])' ;;
     doctor)
         service is-active || true
         printf 'Detected media players:\n'

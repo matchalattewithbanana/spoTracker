@@ -118,3 +118,5 @@ retains one-second sampling. Source settings reload only after changes. Large JS
 API responses spill to a temporary file instead of duplicating the entire response
 in memory; playlist cache writes stream to disk. Query discovery is lazy rather
 than launching a second browser immediately after Spotify login.
+
+Use `spotracker now` to inspect playback without opening a browser and `spotracker memory` to inspect systemd's current and peak memory for the tracker and its subprocesses. The largest report now streams daily rows directly to disk instead of constructing a duplicate full report in memory.

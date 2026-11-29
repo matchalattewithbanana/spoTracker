@@ -303,9 +303,15 @@ if __name__ == "__main__":
         parser.add_argument("--gui", action="store_true", help="Show a graphical QR code")
         args = parser.parse_args()
         try:
-            tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui)
+            connection = tempo_sync.pair(save_dir, ip=args.ip, port=args.port, gui=args.gui)
+            if args.gui:
+                pu.show_message("SpoTracker — Tempo", f"Pairing saved. Receiver: {connection}", "info" if connection == "Connected" else "warning")
+            if connection != "Connected":
+                sys.exit(1)
         except (OSError, ValueError, RuntimeError) as exc:
             print(f"Tempo pairing: {exc}", file=sys.stderr)
+            if args.gui:
+                pu.show_message("SpoTracker — Tempo", str(exc), "error")
             sys.exit(1)
     elif "--tempo-unpair" in sys.argv:
         import tempo_sync

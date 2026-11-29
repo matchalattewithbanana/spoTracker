@@ -119,3 +119,14 @@ def test_remote_play_is_saved_by_service(tmp_path, isolated_api):
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+def test_artist_report_stream_preserves_daily_totals(tmp_path, monkeypatch):
+    import get_stats as stats
+    monkeypatch.setattr(stats,'output_folder',tmp_path)
+    monkeypatch.setattr(stats,'data',[stats.TrackEntry('A','<song>',30,'01-01-2024','12:00:00'),stats.TrackEntry('A','<song>',60,'01-01-2024','13:00:00')])
+    page=stats.generate_top_artists().read_text()
+    payload=page.split('const ALL_ENTRIES = ',1)[1].split(';\n',1)[0]
+    rows=json.loads(payload)
+    assert len(rows)==1 and rows[0]['plays']==2 and rows[0]['seconds']==90 and rows[0]['track']=='<song>'
+    assert '<song>' not in payload

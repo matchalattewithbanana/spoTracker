@@ -247,19 +247,22 @@ def generate_top_artists() -> Path:
         item = daily.setdefault(key, [0, 0])
         item[0] += entry.seconds_listened
         item[1] += 1
-    entries_list = []
-    while daily:
-        (artist, track, date, guests), (seconds, plays) = daily.popitem()
-        item = dict(artist=artist, track=track, date=date, seconds=seconds, plays=plays)
-        if guests:
-            item['feats'] = guests
-        entries_list.append(item)
-    entries_list.reverse()
-
-    html = template.replace("{{ entries_json }}", script_json(entries_list))
-
+    # Write one daily row at a time rather than allocating a second list,
+    # a multi-megabyte JSON string and a second copy of the HTML.
+    prefix, suffix = template.replace("{{ app_name }}", APP_NAME).replace("{{ api_port }}", str(spotify_api.PORT)).split("{{ entries_json }}", 1)
     out = output_folder / "top-artists.html"
-    out.write_text(html.replace("{{ app_name }}", APP_NAME).replace("{{ api_port }}", str(spotify_api.PORT)), encoding="utf-8")
+    with out.open("w",encoding="utf-8") as stream:
+        stream.write(prefix)
+        stream.write("[")
+        for index, ((artist, track, date, guests), (seconds, plays)) in enumerate(daily.items()):
+            item = dict(artist=artist, track=track, date=date, seconds=seconds, plays=plays)
+            if guests:
+                item['feats'] = guests
+            if index:
+                stream.write(",")
+            stream.write(script_json(item,separators=(",",":")))
+        stream.write("]")
+        stream.write(suffix)
     return out
 
 # ── Report: overview dashboard ────────────────────────────────────────────────
@@ -655,10 +658,15 @@ def generate_stats(notify=True, open_browser=True, quiet=False, revision=None):
     if revision is not None:
         # Publish a revision in each page for the lightweight live-update check.
         for path in output_folder.glob('*.html'):
-            html = path.read_text(encoding='utf-8')
-            html = html.replace('</head>', f'<meta name="spotracker-revision" content="{revision}"></head>', 1)
             tmp = path.with_suffix('.tmp')
-            tmp.write_text(html, encoding='utf-8')
+            with path.open('r',encoding='utf-8') as source, tmp.open('w',encoding='utf-8') as target:
+                # The head is small; stream the potentially large report body.
+                for line in source:
+                    if '</head>' in line:
+                        target.write(line.replace('</head>', f'<meta name="spotracker-revision" content="{revision}"></head>', 1))
+                        shutil.copyfileobj(source,target,65536)
+                        break
+                    target.write(line)
             os.replace(tmp, path)
     if open_browser:
         pu.open_in_browser(overview_path)
