@@ -21,7 +21,8 @@ timeSleep = 1
 
 
 def saveMusic(artist, music, secondsListen, date, hour):
-    tracker.save_music(musicListFile, csvLock, artist, music, secondsListen, date, hour, merge=False)
+    if not tracker.save_music(musicListFile, csvLock, artist, music, secondsListen, date, hour, merge=False):
+        return
     live_status.saved(artist, music, secondsListen, _tracker.source)
     print(f'Saved: {artist} — {music} ({secondsListen}s, {_tracker.source})', flush=True)
     if sys.platform.startswith('linux') and _tracker.source == 'native':

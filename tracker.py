@@ -22,19 +22,22 @@ def get_last_record(f):
 def save_music(csv_file, lock, artist, music, seconds_listened, date, hour, merge=True):
     """Append a record, or add to the last one when it is the same song."""
     try:
-        music = music.replace(";", ",")
-        artist = artist.replace(";", ",")
+        music = " ".join(music.replace(";", ",").split())
+        artist = " ".join(artist.replace(";", ",").split())
         with lock, open(csv_file, "a+b") as f:
             # Same song as the last record (e.g. Spotify closed and reopened mid-song): aggregate instead of adding a new record
-            offset, last_line = get_last_record(f)
-            parts = last_line.decode("utf-8").strip().split(";")
-            if merge and len(parts) >= 5 and parts[0] == artist and parts[1] == music and parts[2].isdigit():
-                seconds_listened += int(parts[2])
-                date, hour = parts[3], parts[4]
-                f.truncate(offset)
+            if merge:
+                offset, last_line = get_last_record(f)
+                parts = last_line.decode("utf-8").strip().split(";")
+                if len(parts) >= 5 and parts[0] == artist and parts[1] == music and parts[2].isdigit():
+                    seconds_listened += int(parts[2])
+                    date, hour = parts[3], parts[4]
+                    f.truncate(offset)
             f.write(f"{artist};{music};{seconds_listened};{date};{hour}{os.linesep}".encode("utf-8"))
+        return True
     except Exception:
         print("Error saving music in file", csv_file)
+        return False
 
 
 class Tracker:

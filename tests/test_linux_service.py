@@ -60,3 +60,46 @@ def test_report_cache_build_and_reuse(tmp_path, monkeypatch):
     (tmp_path/'music-list.csv').write_text('Artist;Song;30;01-01-2024;12:00:00\nArtist;Song;60;01-01-2024;13:00:00\n')
     assert report_cache.build()
     assert report_cache.revision() != first
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux service")
+def test_remote_play_is_saved_by_service(tmp_path):
+    # Run the real daemon against a deterministic local MPRIS command fixture.
+    fake = tmp_path / "playerctl"
+    sample = tmp_path / "sample"
+    fake.write_text('#!/bin/sh\ncat "$SPOTRACKER_SAMPLE"\n')
+    fake.chmod(0o755)
+    def sample_song(title):
+        sample.write_text(f'kdeconnect.mpris_phone\tPlaying\tThe Marias\t{title}\t\t68000000\t236000000\n')
+    sample_song('No One Noticed')
+    script=Path(__file__).resolve().parents[1]/"music-register.py"
+    env=dict(os.environ, SPOTRACKER_DATA_DIR=str(tmp_path), SPOTRACKER_HEADLESS="1",
+             SPOTRACKER_SAMPLE=str(sample), PATH=str(tmp_path)+os.pathsep+os.environ['PATH'])
+    process=subprocess.Popen([sys.executable,str(script),"--headless"],env=env)
+    def wait_for(predicate):
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline:
+            assert process.poll() is None
+            try:
+                with urlopen("http://127.0.0.1:47815/api/tracking",timeout=1) as response:
+                    value=json.load(response)
+                    if predicate(value):
+                        return value
+            except OSError:
+                pass
+            time.sleep(.2)
+        pytest.fail("Tracker status did not reach expected state")
+    try:
+        wait_for(lambda s:s["source"]=="remote" and s["listened"]>=2)
+        sample_song('Another Song')
+        status=wait_for(lambda s:s["title"]=="Another Song" and s["last_saved"] is not None)
+        assert status["last_saved"]["title"]=="No One Noticed"
+        assert status["last_saved"]["source"]=="remote"
+        assert status["last_saved"]["seconds"]>=2
+        assert "The Marias;No One Noticed;" in (tmp_path/"music-list.csv").read_text()
+        import sqlite3
+        with sqlite3.connect(tmp_path/"tempo-sync.sqlite") as conn:
+            assert conn.execute("SELECT count(*) FROM queue").fetchone()[0]==0
+    finally:
+        process.terminate()
+        process.wait(timeout=10)

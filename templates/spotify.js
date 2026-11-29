@@ -436,6 +436,7 @@ const Spotify = (() => {
             const res = await fetch('/api/tracking',{cache:'no-store'});
             if (!res.ok) throw Error();
             const s = await res.json();
+            if (Date.now()/1000 - s.updated > 12) { strip.textContent = 'Tracker status stale — run spotracker doctor'; return; }
             const label = s.source === 'remote' ? 'KDE Connect · phone' : s.source === 'web' ? 'Spotify Web' : s.source === 'native' ? 'Native Spotify' : s.player;
             const elapsed = Math.floor(s.listened/60)+':'+String(s.listened%60).padStart(2,'0');
             strip.textContent = (s.status === 'playing' ? '● Tracking: '+s.artist+' — '+s.title+' · '+label+' · '+elapsed :
