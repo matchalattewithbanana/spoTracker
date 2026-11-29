@@ -28,7 +28,7 @@ SpoTracker — local listening statistics
   spotracker autostart       Enable tracking at login
   spotracker pair --gui      Connect using a graphical QR code
   spotracker pair --manual   Connect using IP, port and a private token
-                            Both accept optional --ip / --port
+                            Both accept optional --ip / --port; defaults to a free port 8766–8775
   spotracker tempo           Test phone connection and sync status
   spotracker sync            Send queued plays to Tempo
   spotracker unpair          Disconnect Tempo (discards unsent queue)

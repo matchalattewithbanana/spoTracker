@@ -299,7 +299,7 @@ if __name__ == "__main__":
         parser = argparse.ArgumentParser(prog="spotracker pair")
         parser.add_argument("--tempo-pair", action="store_true", help=argparse.SUPPRESS)
         parser.add_argument("--ip", help="Desktop LAN IPv4 address")
-        parser.add_argument("--port", type=int, default=tempo_sync.PAIR_PORT)
+        parser.add_argument("--port", type=int, default=None, help="Desktop callback port (default: first free port starting at 8766)")
         parser.add_argument("--gui", action="store_true", help="Show a graphical QR code")
         parser.add_argument("--manual", action="store_true", help="Pair using Tempo manual entry instead of a QR")
         args = parser.parse_args()

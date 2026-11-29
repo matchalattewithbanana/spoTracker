@@ -1,5 +1,6 @@
 """Tempo v3 LAN pairing and encrypted, durable outbound listening queue."""
 import base64
+import errno
 import gzip
 import hashlib
 import hmac
@@ -154,7 +155,32 @@ def callback_pairing(private, headers, body, peer, manual_token=None):
         raise ValueError("Invalid phone port")
     return dict(ip=address,port=port,token=token,name=socket.gethostname(),phone_name=str(data.get("device_name","Tempo"))[:120])
 
-def pair(root, ip=None, port=PAIR_PORT, gui=False, manual=False):
+def pairing_listener(ip, port, handler):
+    """Use the preferred port, or a free nearby port when none was requested.
+    Explicit port choices are never silently changed.
+    """
+    candidates = (port,) if port is not None else range(PAIR_PORT, min(65536, PAIR_PORT+10))
+    for candidate in candidates:
+        if not 0 <= candidate <= 65535:
+            raise ValueError("Pairing port must be between 0 and 65535")
+        try:
+            return HTTPServer((ip, candidate), handler)
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE or port is not None:
+                raise RuntimeError(f"Cannot listen on {ip}:{candidate}: {exc}. Check: ss -ltnp 'sport = :{candidate}'") from exc
+    raise RuntimeError("All default pairing ports are occupied. Close previous pairing windows or use --port with a free port.")
+
+def pair(root, ip=None, port=None, gui=False, manual=False):
+    import platform_utils as pu
+    lock = pu.FileLock(root / "tempo-pair.lock")
+    if not lock.acquire(blocking=False):
+        raise RuntimeError("A SpoTracker pairing session is already open. Close its QR window or press Ctrl+C in its terminal before retrying.")
+    try:
+        return _pair(root, ip, port, gui, manual)
+    finally:
+        lock.release()
+
+def _pair(root, ip, port, gui, manual):
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from contextlib import closing
@@ -190,10 +216,10 @@ def pair(root, ip=None, port=PAIR_PORT, gui=False, manual=False):
                 print(f"Pairing callback rejected ({type(exc).__name__}). Check both device clocks and Tempo version.", flush=True)
                 self.send_response(400)
                 self.end_headers()
-    try:
-        server = HTTPServer((ip, port), Handler)
-    except OSError as exc:
-        raise RuntimeError(f"Cannot listen on {ip}:{port}: {exc}. Try spotracker pair --ip ADDRESS --port PORT.") from exc
+    server = pairing_listener(ip, port, Handler)
+    port = server.server_port
+    if port != PAIR_PORT:
+        print(f"Using pairing port {port}. Enter exactly this desktop port in Tempo; the phone receiver remains on 8765.",flush=True)
     with server:
         if not manual:
             # A conventional black-on-white code with an ample quiet zone.

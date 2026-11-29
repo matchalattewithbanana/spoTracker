@@ -156,3 +156,21 @@ def test_manual_pairing_signed_callback():
     assert result['token']==token and result['port']==8765
     with pytest.raises(ValueError):
         ts.callback_pairing(None,ts.signed_headers('cd'*32,body),body,'192.168.1.5',manual_token=token)
+
+
+def test_pairing_listener_uses_free_port_and_honors_explicit_port(monkeypatch):
+    import pytest
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    with HTTPServer(('127.0.0.1',0),BaseHTTPRequestHandler) as occupied:
+        port=occupied.server_port
+        monkeypatch.setattr(ts,'PAIR_PORT',port)
+        with pytest.raises(RuntimeError,match='Cannot listen'):
+            ts.pairing_listener('127.0.0.1',port,BaseHTTPRequestHandler)
+        with ts.pairing_listener('127.0.0.1',None,BaseHTTPRequestHandler) as free:
+            assert port < free.server_port <= port+9
+
+def test_duplicate_pairing_is_rejected(tmp_path):
+    import pytest
+    with pu.FileLock(tmp_path/'tempo-pair.lock'):
+        with pytest.raises(RuntimeError,match='already open'):
+            ts.pair(tmp_path)
