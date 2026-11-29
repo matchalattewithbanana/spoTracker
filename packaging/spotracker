@@ -1,5 +1,76 @@
 #!/bin/sh
-if [ "$#" -eq 0 ]; then
-  set -- --settings
-fi
-exec /usr/bin/python /usr/lib/spotracker/music-register.py "$@"
+set -eu
+app() { exec /usr/bin/python /usr/lib/spotracker/music-register.py "$@"; }
+service() { systemctl --user "$@" spotracker.service; }
+start() {
+    # A Wayland/X11 browser started by the service needs the current session environment.
+    for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP; do
+        if printenv "$var" >/dev/null 2>&1; then
+            systemctl --user import-environment "$var"
+        fi
+    done
+    service start
+}
+usage() {
+    cat <<'HELP'
+SpoTracker — local listening statistics
+  spotracker                 Open fresh listening report
+  spotracker settings        Open settings and import dialog
+  spotracker import PATH     Import Spotify or Tempo ZIP/JSON/folder
+  spotracker start           Start tracking
+  spotracker stop            Stop tracking
+  spotracker restart         Restart tracker and report API
+  spotracker status          Show background service status
+  spotracker doctor          Check playback, API and Tempo connection
+  spotracker logs            Follow tracker logs
+  spotracker autostart       Enable tracking at login
+  spotracker pair            Connect to Tempo
+  spotracker sync            Send queued plays to Tempo
+  spotracker tempo           Show Tempo connection and queue
+  spotracker unpair          Disconnect Tempo (discards unsent queue)
+  spotracker update          Build and install latest main branch
+  spotracker version         Show installed version
+HELP
+}
+update() {
+    if [ "$(id -u)" -eq 0 ]; then
+        echo 'Run spotracker update as your normal user, not with sudo.' >&2
+        return 1
+    fi
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    git clone --depth=1 --branch main https://github.com/matchalattewithbanana/spoTracker.git "$work/source"
+    cd "$work/source"
+    SPOTRACKER_SOURCE_REF="commit=$(git rev-parse HEAD)" makepkg -si
+    systemctl --user daemon-reload
+    service try-restart
+    echo 'SpoTracker updated. Your history and settings were preserved.'
+}
+case "${1:-open}" in
+    open|report) start; app --report ;;
+    settings) start; app --settings ;;
+    import) shift; app --import "$@" ;;
+    start) start ;;
+    stop) service stop ;;
+    restart) start; service restart ;;
+    status) service status --no-pager ;;
+    autostart) service enable --now ;;
+    logs) exec journalctl --user -u spotracker.service -f ;;
+    doctor)
+        service is-active || true
+        printf 'Spotify MPRIS: '
+        playerctl -p spotify status 2>/dev/null || echo 'not available (start native Spotify)'
+        /usr/bin/python -c 'import urllib.request; r=urllib.request.urlopen("http://127.0.0.1:47815/api/status",timeout=2); print("Local report API: OK")' 2>/dev/null || echo 'Local report API: unavailable (spotracker restart)'
+        app --tempo-status ;;
+    pair) app --tempo-pair ;;
+    sync) app --tempo-sync ;;
+    tempo) app --tempo-status ;;
+    unpair) printf 'Disconnect Tempo and discard unsent queue? [y/N] '; read -r answer; case "$answer" in y|Y|yes|YES) app --tempo-unpair ;; *) exit 0 ;; esac ;;
+    update) update ;;
+    version|--version) exec /usr/bin/python -c 'import sys; sys.path.insert(0,"/usr/lib/spotracker"); from version import VERSION; print(VERSION)' ;;
+    help|-h|--help) usage ;;
+    --*) app "$@" ;; # compatibility with existing service and commands
+    *) usage >&2; exit 2 ;;
+esac

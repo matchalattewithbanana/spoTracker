@@ -572,7 +572,7 @@ async function loadPlaylists(refresh = false) {
 function showLocked(state) {
 	let action;
 	if (!state.online) {
-		action = `<p class="empty">SpoTracker isn't running. Start it from the Start Menu, then reload this page.</p>`;
+		action = `<p class="empty">Local Spotify service unavailable. Start SpoTracker (on Linux: spotracker start), then reload this page.</p>`;
 	} else if (state.authenticated) {
 		action = `<p class="empty">Confirm your Spotify account in the menu at the top right to continue.</p>`;
 	} else {

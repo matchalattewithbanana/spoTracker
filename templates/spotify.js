@@ -35,7 +35,7 @@ const Spotify = (() => {
 		try {
 			resp = await fetch(`${API_BASE}${path}`, { method });
 		} catch (e) {
-			const err = new Error("SpoTracker isn't running. Start it from the Start Menu to use Spotify features.");
+			const err = new Error("Local Spotify service unavailable. Start SpoTracker (on Linux: spotracker start), then reload.");
 			err.offline = true;
 			throw err;
 		}

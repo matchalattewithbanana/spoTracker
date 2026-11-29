@@ -27,7 +27,10 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/dist-arch"
           cp ./*.pkg.tar.zst "$GITHUB_WORKSPACE/dist-arch/"
           pacman -U --noconfirm ./*.pkg.tar.zst
-          runuser -u builder -- env SPOTRACKER_DATA_DIR=/home/builder/smoke-data spotracker --tempo-status
+          runuser -u builder -- env SPOTRACKER_DATA_DIR=/home/builder/smoke-data spotracker tempo
+          runuser -u builder -- spotracker help
+          runuser -u builder -- spotracker version
+          sh -n /usr/bin/spotracker
       - uses: actions/upload-artifact@v4
         with:
           name: SpoTracker-Arch-x86_64

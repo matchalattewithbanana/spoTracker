@@ -1,7 +1,17 @@
 [Desktop Entry]
 Name=SpoTracker
-Comment=Listening tracker settings and history import
-Exec=spotracker --settings
+Comment=Open listening statistics
+Exec=spotracker
 Type=Application
 Terminal=false
 Categories=AudioVideo;Audio;
+Actions=Settings;Start;Stop;
+[Desktop Action Settings]
+Name=Settings and imports
+Exec=spotracker settings
+[Desktop Action Start]
+Name=Start tracking
+Exec=spotracker start
+[Desktop Action Stop]
+Name=Stop tracking
+Exec=spotracker stop

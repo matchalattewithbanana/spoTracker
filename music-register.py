@@ -297,6 +297,11 @@ if __name__ == "__main__":
         if not instanceLock.acquire(blocking=False):
             sys.exit(0)
         _tracking_enabled = initial_tracking_state()
+        import spotify_api
+        if spotify_api.start_server():
+            print(f'Local report API listening on 127.0.0.1:{spotify_api.PORT}', flush=True)
+        else:
+            print(f'Local report API port {spotify_api.PORT} unavailable; run spotracker doctor.', flush=True)
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
@@ -322,6 +327,9 @@ if __name__ == "__main__":
             instanceLock.release()
     elif "--self-test" in sys.argv:
         sys.exit(self_test())
+    elif "--report" in sys.argv:
+        import get_stats
+        get_stats.generate_stats(notify=False)
     elif "--generate-report" in sys.argv:
         # Called from the tray or a Start Menu shortcut — just generate the report and exit
         import get_stats

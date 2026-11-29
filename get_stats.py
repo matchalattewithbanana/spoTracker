@@ -608,7 +608,7 @@ def generate_playlists_page() -> Path:
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
-def generate_stats():
+def generate_stats(notify=True):
     output_folder.mkdir(parents=True, exist_ok=True)
 
     if not load_data():
@@ -624,11 +624,12 @@ def generate_stats():
     generate_share_page()
     generate_playlists_page()
 
-    msgbox(
-        f"{APP_NAME} — Report generated",
-        f"Report created successfully!\n\n{overview_path}\n\nOpening in browser…",
-        "info",
-    )
+    if notify:
+        msgbox(
+            f"{APP_NAME} — Report generated",
+            f"Report created successfully!\n\n{overview_path}\n\nOpening in browser…",
+            "info",
+        )
     pu.open_in_browser(overview_path)
 
 

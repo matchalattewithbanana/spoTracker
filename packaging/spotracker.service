@@ -8,6 +8,7 @@ ExecStart=/usr/bin/spotracker --headless
 Restart=on-failure
 RestartSec=5
 UMask=0077
+Environment=PYTHONUNBUFFERED=1
 
 [Install]
 WantedBy=default.target

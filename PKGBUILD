@@ -17,12 +17,13 @@ pkgver() {
 }
 check() {
   cd "$srcdir/spotracker"
-  python -m pytest -q tests/test_spotify_import.py tests/test_tracker.py tests/test_linux_tempo.py
+  python -m pytest -q tests/test_spotify_import.py tests/test_tracker.py tests/test_linux_tempo.py tests/test_linux_service.py
 }
 package() {
   cd "$srcdir/spotracker"
   install -dm755 "$pkgdir/usr/lib/spotracker" "$pkgdir/usr/bin"
   install -m644 *.py "$pkgdir/usr/lib/spotracker/"
+  sed -i "s/^VERSION = .*/VERSION = \"$pkgver\"/" "$pkgdir/usr/lib/spotracker/version.py"
   cp -r templates assets "$pkgdir/usr/lib/spotracker/"
   install -Dm755 packaging/spotracker "$pkgdir/usr/bin/spotracker"
   install -Dm644 packaging/spotracker.service "$pkgdir/usr/lib/systemd/user/spotracker.service"

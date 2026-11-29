@@ -74,3 +74,19 @@ removes the pairing and unsent queue (not local listening history).
 Tempo currently accepts one active desktop pairing, so pairing SpoTracker can replace
 your extension pairing. Phone-to-desktop history is available via backup import, not live reverse sync.
 No Spotify Web API requests are required for local tracking, import or Tempo sync.
+
+
+### Everyday commands (Linux)
+
+After installing, run **`spotracker`** to start the service and open a fresh report.
+`spotracker settings` opens settings and imports; `spotracker pair` connects Tempo.
+Use `spotracker status`, `spotracker doctor`, `spotracker start`, `spotracker stop`,
+`spotracker logs` or `spotracker autostart` without remembering systemctl syntax.
+`spotracker update` fetches the latest source into a temporary directory, builds the
+Arch package as your normal user, asks Pacman for installation approval, and restarts
+an already-running service. It does not edit your existing source checkout or data.
+If upgrading from the first Linux package, run `git pull && makepkg -si` once,
+then `systemctl --user daemon-reload && systemctl --user restart spotracker.service`.
+The report API listens only on loopback and now starts with the Linux background service.
+If Spotify's login window cannot open, run `spotracker restart` in your graphical
+session and ensure Chromium, Chrome, Brave or Edge is installed.
