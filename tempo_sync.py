@@ -46,7 +46,8 @@ def decrypt(body, token):
 
 def db(root):
     path = root / "tempo-sync.sqlite"
-    with sqlite3.connect(path, timeout=10) as conn:
+    from contextlib import closing
+    with closing(sqlite3.connect(path, timeout=10)) as conn, conn:
         conn.execute("CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
         conn.execute("CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     if os.name == "posix":
@@ -58,6 +59,9 @@ def config(conn):
     return json.loads(row[0]) if row else None
 
 def enqueue(root, artist, title, seconds, date, hour):
+    # Tempo ignores <5s observed plays, so they stay local and never block a batch.
+    if seconds < 5:
+        return
     from contextlib import closing
     with closing(db(root)) as conn, conn:
         if not config(conn):
@@ -122,8 +126,10 @@ def pair(root):
             server.handle_request()
     if not result:
         raise RuntimeError("Pairing timed out")
-    with closing(db(root)) as conn, conn:
+    import platform_utils as pu
+    with pu.FileLock(root / "tempo-sync.lock"), closing(db(root)) as conn, conn:
         conn.execute("INSERT OR REPLACE INTO config VALUES ('pairing',?)",(json.dumps(result),))
+        conn.execute("DELETE FROM config WHERE key='retry_at'")
     print("Paired successfully.")
 
 class NoRedirect(HTTPRedirectHandler):
@@ -147,7 +153,9 @@ def sync_once(root):
         try:
             with build_opener(NoRedirect()).open(request,timeout=12) as resp:
                 raw = resp.read(1024*1024)
-                if resp.headers.get("X-Tempo-Encrypted") == "1": raw=decrypt(raw,token)
+                if resp.headers.get("X-Tempo-Encrypted") != "1":
+                    raise ValueError("Expected encrypted acknowledgement")
+                raw=decrypt(raw,token)
                 reply=json.loads(raw)
             if reply.get("ok") is not True or int(reply.get("accepted",0))+int(reply.get("duplicates",0)) != len(rows):
                 raise ValueError("Incomplete acknowledgement; retained queue")

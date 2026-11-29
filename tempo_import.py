@@ -10,6 +10,8 @@ def parse_tempo(data):
             track = tracks[str(event["track_id"])]
             if str(track.get("contentType", "MUSIC")).upper() != "MUSIC":
                 raise ValueError("non-music")
+            if not track.get("artist") or not track.get("title"):
+                raise ValueError("missing track metadata")
             artist, title = _clean(track["artist"]), _clean(track["title"])
             duration = int(event["playDuration"])
             stamp = int(event["timestamp"])

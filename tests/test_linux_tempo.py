@@ -37,3 +37,11 @@ def test_tempo_crypto():
 def test_queue_unpaired(tmp_path):
     ts.enqueue(tmp_path,"Artist","Track",30,"01-01-2024","12:00:00")
     assert ts.status(tmp_path)=={"paired":False,"queued":0}
+
+def test_queue_skips_short_plays(tmp_path):
+    from contextlib import closing
+    with closing(ts.db(tmp_path)) as conn, conn:
+        conn.execute("INSERT INTO config VALUES ('pairing',?)", (json.dumps({"ip":"192.168.1.2","port":8765,"token":"test","name":"Test"}),))
+    ts.enqueue(tmp_path,"Artist","Track",4,"01-01-2024","12:00:00")
+    ts.enqueue(tmp_path,"Artist","Track",5,"01-01-2024","12:00:00")
+    assert ts.status(tmp_path)=={"paired":True,"queued":1}

@@ -51,7 +51,9 @@ def parse_entry(entry):
             track = entry.get("master_metadata_track_name")
             artist = entry.get("master_metadata_album_artist_name")
             ms = int(entry.get("ms_played") or 0)
-            end = datetime.strptime(entry["ts"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            end = datetime.fromisoformat(entry["ts"].replace("Z", "+00:00"))
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
         elif "endTime" in entry:  # Account data export
             track = entry.get("trackName")
             artist = entry.get("artistName")
@@ -94,6 +96,8 @@ def read_zip(zip_path, progress=_no_progress):
         for n, info in enumerate(candidates, 1):
             progress(READ_SHARE * read_bytes / total_bytes, f"Reading file {n} of {len(candidates)}…")
             read_bytes += info.file_size
+            if info.file_size > 512 * 1024**2:
+                raise NotAnExportError("History file exceeds 512 MiB")
             try:
                 entries = json.loads(zf.read(info).decode("utf-8-sig"))
             except (ValueError, UnicodeDecodeError, OSError):

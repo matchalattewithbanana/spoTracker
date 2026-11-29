@@ -3,16 +3,21 @@ pkgname=spotracker-git
 pkgver=0.1.r1
 pkgrel=1
 pkgdesc='Local Spotify listening tracker with Tempo history and LAN sync'
-arch=('any')
+arch=('x86_64')
 url='https://github.com/matchalattewithbanana/spoTracker'
 license=('LicenseRef-Upstream')
 depends=('python' 'playerctl' 'tk' 'python-pillow' 'python-psutil' 'python-websocket-client' 'python-cryptography' 'python-qrcode')
 makedepends=('git')
-source=('spotracker::git+https://github.com/matchalattewithbanana/spoTracker.git#branch=main')
+checkdepends=('python-pytest')
+source=("spotracker::git+https://github.com/matchalattewithbanana/spoTracker.git#${SPOTRACKER_SOURCE_REF:-branch=main}")
 sha256sums=('SKIP')
 pkgver() {
   cd "$srcdir/spotracker"
   printf '0.1.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+check() {
+  cd "$srcdir/spotracker"
+  python -m pytest -q tests/test_spotify_import.py tests/test_tracker.py tests/test_linux_tempo.py
 }
 package() {
   cd "$srcdir/spotracker"

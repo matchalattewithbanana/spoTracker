@@ -35,7 +35,7 @@ Follow these steps to set up SpoTracker so that it runs automatically when your 
 - You can stop SpoTracker by right-clicking on the icon and selecting "Exit".
 
 
-## Arch Linux / CachyOS / other Arch derivatives
+## Arch Linux / CachyOS / Ryoku (Arch and CachyOS editions)
 
 Install the source package from this repository (run as your normal user):
 ```sh
@@ -46,7 +46,7 @@ makepkg -si
 systemctl --user enable --now spotracker.service
 ```
 The service uses Spotify's MPRIS interface via playerctl and works without a tray on Wayland.
-Use `spotracker --settings` for history import or `spotracker --generate-report` for stats.
+Use `spotracker --settings` for history import or `spotracker --generate-report` for stats. Ryoku editions using Fedora or Void are not supported by this PKGBUILD.
 Check tracking with `journalctl --user -u spotracker.service -f`.
 Uninstall with `systemctl --user disable --now spotracker.service` and `sudo pacman -R spotracker-git`.
 Your local data stays in Documents/SpoTracker.
@@ -67,7 +67,7 @@ Reports retain the legacy whole-second CSV format and local timestamps. Imported
 Run `spotracker --tempo-pair` in a terminal on the same trusted LAN as your phone.
 Scan the QR using Tempo's Desktop Link screen. This implements its v3 ECDH pairing
 callback and signed, compressed AES-GCM HTTP /api/plays protocol. New native Spotify
-plays are queued locally and uploaded every five minutes while paired. Acknowledged
+plays of at least five seconds are queued locally and uploaded every five minutes while paired. Acknowledged
 batches are removed; errors retain the queue. `spotracker --tempo-status` shows queued
 plays; `spotracker --tempo-sync` requests a batch; `spotracker --tempo-unpair`
 removes the pairing and unsent queue (not local listening history).
