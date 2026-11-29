@@ -130,3 +130,13 @@ def test_artist_report_stream_preserves_daily_totals(tmp_path, monkeypatch):
     rows=json.loads(payload)
     assert len(rows)==1 and rows[0]['plays']==2 and rows[0]['seconds']==90 and rows[0]['track']=='<song>'
     assert '<song>' not in payload
+
+
+def test_tracking_switch_does_not_invalidate_report(tmp_path,monkeypatch):
+    import settings,report_cache
+    monkeypatch.setenv('SPOTRACKER_DATA_DIR',str(tmp_path))
+    before=report_cache.fingerprint()
+    settings.update(track_kde_connect=False)
+    assert report_cache.fingerprint()==before
+    settings.update(min_listen_seconds=45)
+    assert report_cache.fingerprint()!=before

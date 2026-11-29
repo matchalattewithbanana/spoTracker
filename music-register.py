@@ -324,7 +324,11 @@ if __name__ == "__main__":
         print(tempo_sync.diagnostics(save_dir))
     elif "--tempo-sync" in sys.argv:
         import tempo_sync
-        print(tempo_sync.sync_once(save_dir))
+        try:
+            print(tempo_sync.sync_once(save_dir))
+        except Exception as exc:
+            print(f"Tempo sync deferred: {exc}. Your queue is retained; run spotracker tempo for diagnostics.", file=sys.stderr)
+            sys.exit(1)
     elif "--import" in sys.argv:
         import spotify_import
         from pathlib import Path

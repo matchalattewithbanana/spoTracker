@@ -39,20 +39,34 @@ def encrypt(body, token):
     iv = os.urandom(12)
     return b64(iv + AESGCM(crypt_key(token)).encrypt(iv, gzip.compress(body), None)).encode()
 
-def decrypt(body, token):
+def decrypt(body, token, compressed=True):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from io import BytesIO
     raw = unb64(body.decode())
-    return gzip.decompress(AESGCM(crypt_key(token)).decrypt(raw[:12], raw[12:], None))
+    plaintext = AESGCM(crypt_key(token)).decrypt(raw[:12], raw[12:], None)
+    if compressed:
+        with gzip.GzipFile(fileobj=BytesIO(plaintext)) as stream:
+            plaintext = stream.read(1024*1024 + 1)
+    if len(plaintext) > 1024*1024:
+        raise ValueError("Tempo acknowledgement too large")
+    return plaintext
 
 def db(root):
     path = root / "tempo-sync.sqlite"
-    from contextlib import closing
-    with closing(sqlite3.connect(path, timeout=10)) as conn, conn:
-        conn.execute("CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
-        conn.execute("CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    # Create privately before sqlite opens it, and avoid a second connection.
     if os.name == "posix":
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        os.close(fd)
         path.chmod(0o600)
-    return sqlite3.connect(path, timeout=10)
+    conn = sqlite3.connect(path, timeout=10)
+    try:
+        with conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+            conn.execute("CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        return conn
+    except Exception:
+        conn.close()
+        raise
 
 def config(conn):
     row = conn.execute("SELECT value FROM config WHERE key='pairing'").fetchone()
@@ -243,11 +257,24 @@ def sync_once(root):
         request = Request(f"http://{private_ip(p['ip'])}:{int(p['port'])}/api/plays",data=body,headers=headers)
         try:
             with local_opener().open(request,timeout=12) as resp:
-                raw = resp.read(1024*1024)
+                raw = resp.read(1024*1024 + 1)
+                if len(raw) > 1024*1024:
+                    raise ValueError("Tempo acknowledgement too large")
                 if resp.headers.get("X-Tempo-Encrypted") != "1":
-                    raise ValueError("Expected encrypted acknowledgement")
-                raw=decrypt(raw,token)
-                reply=json.loads(raw)
+                    raise ValueError("Expected encrypted acknowledgement; update Tempo on your phone")
+                try:
+                    # Current Tempo sends the compression header; older encrypted
+                    # receivers may omit it for small replies.
+                    raw=decrypt(raw,token,compressed=resp.headers.get("X-Tempo-Compressed")=="1")
+                    if raw.startswith(b"\x1f\x8b"):
+                        from io import BytesIO
+                        with gzip.GzipFile(fileobj=BytesIO(raw)) as stream:
+                            raw=stream.read(1024*1024+1)
+                        if len(raw)>1024*1024:
+                            raise ValueError("Tempo acknowledgement too large")
+                    reply=json.loads(raw)
+                except Exception as exc:
+                    raise ValueError("Invalid encrypted acknowledgement; update Tempo on your phone") from exc
             if reply.get("ok") is not True or int(reply.get("accepted",0))+int(reply.get("duplicates",0)) != len(rows):
                 raise ValueError("Incomplete acknowledgement; retained queue")
             with conn:
@@ -265,7 +292,8 @@ def sync_once(root):
                 except (ValueError,TypeError): pass
             with conn:
                 conn.execute("INSERT OR REPLACE INTO config VALUES ('retry_at',?)",(str(time.time()+delay),))
-                conn.execute("INSERT OR REPLACE INTO config VALUES ('last_error',?)",(f'HTTP {exc.code}' if getattr(exc,'code',None) else type(exc).__name__,))
+                detail = f'HTTP {exc.code}' if getattr(exc,'code',None) else str(exc)[:200] if isinstance(exc,ValueError) else type(exc).__name__
+                conn.execute("INSERT OR REPLACE INTO config VALUES ('last_error',?)",(detail,))
             raise
 
 def unpair(root):
@@ -294,4 +322,6 @@ def diagnostics(root):
         lines.append("Last successful sync: "+datetime.fromtimestamp(int(meta['last_sync'])).isoformat(sep=' ',timespec='seconds'))
     if meta.get('last_error'):
         lines.append("Last sync error: "+meta['last_error'])
+    if float(meta.get('retry_at',0)) > time.time():
+        lines.append("Retry scheduled: "+datetime.fromtimestamp(float(meta['retry_at'])).isoformat(sep=' ',timespec='seconds'))
     return '\n'.join(lines)

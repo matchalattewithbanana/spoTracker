@@ -95,3 +95,54 @@ def test_signed_pairing_uses_authenticated_peer():
 
 def test_unpaired_diagnostics(tmp_path):
     assert "not paired" in ts.diagnostics(tmp_path)
+
+
+def test_encrypted_http_sync_acknowledgement_and_retry(tmp_path,monkeypatch):
+    import pytest
+    import threading
+    import hmac
+    from contextlib import closing
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    token = 'a'*64
+    rotated = 'b'*64
+    mode = {'reply':'bad','calls':0}
+    class Receiver(BaseHTTPRequestHandler):
+        def log_message(self,*args): pass
+        def do_POST(self):
+            mode['calls'] += 1
+            body=self.rfile.read(int(self.headers['Content-Length']))
+            assert hmac.compare_digest(self.headers['X-Tempo-Signature'],ts.signature(token,body,self.headers['X-Tempo-Timestamp'],self.headers['X-Tempo-Nonce']))
+            data=json.loads(ts.decrypt(body,token))
+            assert data['plays'][0]['listened_ms']==30000
+            reply=json.dumps({'ok':True,'accepted':1,'duplicates':0,'next_token':rotated}).encode()
+            wire=reply if mode['reply']=='bad' else ts.encrypt(reply,token)
+            self.send_response(200)
+            self.send_header('X-Tempo-Encrypted','1')
+            self.send_header('X-Tempo-Compressed','1')
+            self.send_header('Content-Length',str(len(wire)))
+            self.end_headers()
+            self.wfile.write(wire)
+    with HTTPServer(('127.0.0.1',0),Receiver) as server:
+        # Only the test uses loopback instead of a private phone LAN address.
+        monkeypatch.setattr(ts,'private_ip',lambda value:value)
+        thread=threading.Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            with closing(ts.db(tmp_path)) as conn, conn:
+                conn.execute("INSERT INTO config VALUES ('pairing',?)",(json.dumps(dict(ip='127.0.0.1',port=server.server_port,token=token,name='Test')),))
+            ts.enqueue(tmp_path,'Artist','Song',30,'01-01-2024','12:00:00')
+            with pytest.raises(ValueError,match='Invalid encrypted acknowledgement'):
+                ts.sync_once(tmp_path)
+            assert ts.status(tmp_path)['queued']==1
+            assert ts.sync_once(tmp_path)=='Retry cooldown'
+            assert mode['calls']==1
+            with closing(ts.db(tmp_path)) as conn, conn:
+                conn.execute("DELETE FROM config WHERE key='retry_at'")
+            mode['reply']='valid'
+            assert ts.sync_once(tmp_path)=='Synced 1 plays'
+            assert ts.status(tmp_path)['queued']==0
+            with closing(ts.db(tmp_path)) as conn:
+                assert ts.config(conn)['token']==rotated
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)

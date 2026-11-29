@@ -28,7 +28,11 @@ def fingerprint():
         except FileNotFoundError:
             return None
     # Include local day for rolling periods and package version for template changes.
-    parts = [VERSION, date.today().isoformat(), stamp(base / "music-list.csv"), stamp(base / "settings.json")]
+    # Source-only tracking switches should not invalidate listening statistics.
+    import settings
+    report_options = settings.load()
+    report_keys = ("min_listen_seconds","low_perc_threshold","high_perc_threshold","recent_days","forgotten_days","forgotten_min_plays")
+    parts = [VERSION, date.today().isoformat(), stamp(base / "music-list.csv"), [report_options[k] for k in report_keys]]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:24]
 
 def revision():
